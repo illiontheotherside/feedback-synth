@@ -7233,6 +7233,7 @@ const ABOUT_CSS=`#emAbout{position:fixed;inset:0;z-index:9000;overflow:auto;back
 #emAbout .brand h1{margin:0;font-family:var(--f);font-weight:800;font-size:clamp(28px,6vw,52px);line-height:.9;text-transform:uppercase;color:var(--ink);background:none;padding:0;border:0}
 #emAbout .brand h1 span{font-weight:300;color:var(--ink)}
 #emAbout .brand .sub{font-family:var(--f);font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(11px,1.8vw,16px);line-height:1.05;text-align:right}
+#emAbout .tagline{display:flex;align-items:center;gap:12px;margin:0 2px 12px;font-family:var(--f);font-weight:700;text-transform:uppercase;letter-spacing:.22em;font-size:clamp(12px,1.7vw,15px);line-height:1.2;color:var(--paper);text-align:center}#emAbout .tagline::before,#emAbout .tagline::after{content:'';flex:1;min-width:16px;height:2px;background:#efefe94d}#emAbout .tagline b{color:var(--yel);font-weight:800}
 #emAbout .intro{font-family:var(--f);text-transform:uppercase;letter-spacing:.08em;font-size:13px;color:#b4b4ac;margin:0 2px 12px}
 #emAbout .rack{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 @media (max-width:980px){#emAbout .rack{grid-template-columns:repeat(2,1fr)}}
@@ -7272,6 +7273,7 @@ function aboutBuild(){
   ab=document.createElement('div'); ab.id='emAbout'; ab.setAttribute('role','dialog'); ab.setAttribute('aria-label','About Electric Mountain');
   ab.innerHTML=`<div class="case"><button class="x" data-a="close">✕ Close</button>
   <header class="brand"><h1>Electric <span>Mountain</span></h1><div class="sub">Audio-visual<br>synthesizers</div></header>
+  <p class="tagline"><span>Digital <b>+</b> real world creators</span></p>
   <p class="intro">Three instruments and a mixing desk in one rig. Switching devices keeps everything playing. Nothing is uploaded: your files and camera stay on your device.</p>
   <div class="rack">${MODS.map(([k,c,n,d,a,kn,o,r])=>`<section class="mod ${c}"><h2>${n}</h2><p>${d}</p><div class="pnl"><span class="jack"><i></i>${a}</span><span class="knob"><b style="--r:${r}"></b>${kn}</span><span class="jack"><i></i>${o}</span></div><button class="go" data-v="${k}">Open</button></section>`).join('')}</div>
   <div class="keys" aria-hidden="true"></div>
