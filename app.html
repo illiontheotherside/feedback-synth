@@ -336,6 +336,11 @@ EM.audio = (function(){
     get stream(){ return streamDest && streamDest.stream; },
     resume(){ return ctx && ctx.state!=='running' ? ctx.resume() : Promise.resolve(); },
     latency(){ return ctx ? { base: ctx.baseLatency||0, output: ctx.outputLatency||0 } : null; },
+    /* a separate tap for the live video recorder, so Record video, Record WAV and a live take can all run at once */
+    newTap(onData){ const n=new AudioWorkletNode(ctx,'em-tap',{numberOfInputs:1,numberOfOutputs:0,channelCount:2,channelCountMode:'explicit'}); let done=null;
+      n.port.onmessage=e=>{ const d=e.data; if (d.done){ try{ capSum.disconnect(n); }catch(_){} done&&done(); return; } onData(d.l,d.r); };
+      capSum.connect(n); n.port.postMessage('start');
+      return { stop:()=>new Promise(r=>{ done=r; n.port.postMessage('stop'); }) }; },
     capture: { start: capStart, stop: capStop, get on(){ return cap.on; }, get seconds(){ return ctx? cap.n/ctx.sampleRate : 0; } },
   };
 })();
@@ -4009,6 +4014,18 @@ async function pickAudioCodec(ch){
   }
   return null;
 }
+// AAC packaging that doesn't trust the encoder's metadata (WebKit can leave out the AudioSpecificConfig or send ADTS frames)
+function mkAudioOut(muxer,ac,ch,sr){
+  const SRI=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350], asc=(aot,sri,chn)=>new Uint8Array([(aot<<3)|(sri>>1),((sri&1)<<7)|(chn<<3)]);
+  let aCfgSent=false, aNext=0; const aFrameUs=1024*1e6/sr;
+  return (c,m)=>{ if (ac.mux!=='aac'){ muxer.addAudioChunk(c,m); return; }
+    let d=new Uint8Array(c.byteLength); c.copyTo(d); let cfgAsc=null;
+    if (d.length>7 && d[0]===0xFF && (d[1]&0xF0)===0xF0){ const aot=((d[2]>>6)&3)+1, sri=(d[2]>>2)&15, chn=((d[2]&1)<<2)|(d[3]>>6), hl=(d[1]&1)?7:9; cfgAsc=asc(aot,sri,chn||ch); d=d.subarray(hl); }
+    let meta; if (!aCfgSent){ let desc=ascOf(((m&&m.decoderConfig)||{}).description); if (cfgAsc) desc=cfgAsc; else if (!desc) desc=asc(2,Math.max(0,SRI.indexOf(sr)),ch);
+      meta={decoderConfig:{codec:'mp4a.40.2',sampleRate:sr,numberOfChannels:ch,description:desc}}; aCfgSent=true; }
+    let ts=c.timestamp; if (!(ts>=0) || ts<aNext-aFrameUs*.5) ts=aNext; const du=(c.duration>0)?c.duration:aFrameUs; aNext=ts+du;
+    muxer.addAudioChunkRaw(d, c.type||'key', ts, du, meta); };
+}
 function ascOf(desc){ if (!desc) return null; const b=ArrayBuffer.isView(desc)?new Uint8Array(desc.buffer,desc.byteOffset,desc.byteLength):new Uint8Array(desc);
   if (b.length<2) return null; if (b[0]!==3 && b[0]!==4) return b.length<=8 ? b : null;
   const walk=(o,end)=>{ while (o<end){ const tag=b[o++]; let len=0, k=0; do { len=(len<<7)|(b[o]&127); } while ((b[o++]&128) && ++k<4);
@@ -4110,16 +4127,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       let encErr=null, aChunks=0, aPeak=0;
       vEnc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m), error:e=>encErr=e}); vEnc.configure(vc.cfg);
       const wav=ac.mux==='opus'?new Int16Array((s1-s0)*ch):null; // Opus-in-MP4 is silent in QuickTime/Photos: keep a WAV copy
-      // AAC packaging that doesn't trust the encoder's metadata (WebKit can leave out the AudioSpecificConfig or send ADTS frames)
-      const SRI=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350], asc=(aot,sri,chn)=>new Uint8Array([(aot<<3)|(sri>>1),((sri&1)<<7)|(chn<<3)]);
-      let aCfgSent=false, aNext=0; const aFrameUs=1024*1e6/sr;
-      const aOut=(c,m)=>{ aChunks++; if (ac.mux!=='aac'){ muxer.addAudioChunk(c,m); return; }
-        let d=new Uint8Array(c.byteLength); c.copyTo(d); let cfgAsc=null;
-        if (d.length>7 && d[0]===0xFF && (d[1]&0xF0)===0xF0){ const aot=((d[2]>>6)&3)+1, sri=(d[2]>>2)&15, chn=((d[2]&1)<<2)|(d[3]>>6), hl=(d[1]&1)?7:9; cfgAsc=asc(aot,sri,chn||ch); d=d.subarray(hl); }
-        let meta; if (!aCfgSent){ let desc=ascOf(((m&&m.decoderConfig)||{}).description); if (cfgAsc) desc=cfgAsc; else if (!desc) desc=asc(2,Math.max(0,SRI.indexOf(sr)),ch);
-          meta={decoderConfig:{codec:'mp4a.40.2',sampleRate:sr,numberOfChannels:ch,description:desc}}; aCfgSent=true; }
-        let ts=c.timestamp; if (!(ts>=0) || ts<aNext-aFrameUs*.5) ts=aNext; const du=(c.duration>0)?c.duration:aFrameUs; aNext=ts+du;
-        muxer.addAudioChunkRaw(d, c.type||'key', ts, du, meta); };
+      const aOut0=mkAudioOut(muxer,ac,ch,sr), aOut=(c,m)=>{ aChunks++; aOut0(c,m); };
       say('Checking the sound encoder…'); const PR=await probeAudio(ac,abuf,s0,s1,ch,sr);
       aEnc=new AudioEncoder({output:aOut, error:e=>encErr=e}); aEnc.configure(PR.cfg);
       // a reproducible start: same seed = same edit
@@ -4175,7 +4183,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     }
     return ok?(result||true):false;
   }
-  return { run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
+  return { codec:{pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}, run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
 })();
 
 /* Record & render panel: the render part */
@@ -4325,9 +4333,45 @@ EM.recorder = (function(){
   const stamp=()=>new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
   const fname=ext=>(S.get('rec.name')||'electric-mountain').replace(/[^\w\- ]+/g,'')+'-'+stamp()+'.'+ext;
   function mime(){ for (const m of ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm']) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m; return ''; }
+  /* Record video with WebCodecs, like Render: each frame is encoded right after it is drawn, at a high bitrate,
+     with the whole mix from its own worklet tap, into an MP4. MediaRecorder (below) only where WebCodecs is missing. */
+  let live=null;
+  async function startLive(){
+    const {pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}=EM.render.codec;
+    const cv=EM.output.canvas, W=cv.width&~1, H=cv.height&~1, FPS=60, sr=EM.audio.ctx.sampleRate, ch=2;
+    const vc=await pickVideoCodec(W,H,FPS,Math.round(Math.min(80e6,Math.max(16e6,W*H*FPS*.4)))); if (!vc || vc.mux!=='avc') return false; // VP9-in-MP4 won't play on iPhone: use MediaRecorder then
+    let ac=await pickAudioCodec(ch); if (!ac) return false;
+    const acfg=Object.assign({},ac.cfg,{sampleRate:sr}); try{ if ((await AudioEncoder.isConfigSupported(acfg)).supported) ac={cfg:acfg,mux:ac.mux}; else return false; }catch(e){ return false; }
+    // check the sound encoder with a short test tone (some browsers write silence in one sample format and not another)
+    const tone=EM.audio.ctx.createBuffer(ch,sr*1.5,sr); for (let c=0;c<ch;c++){ const d=tone.getChannelData(c); for (let i=0;i<d.length;i++) d[i]=.3*Math.sin(i*2*Math.PI*220/sr); }
+    const PR=await probeAudio(ac,tone,0,tone.length,ch,sr);
+    const target=new Mp4Muxer.ArrayBufferTarget();
+    const muxer=new Mp4Muxer.Muxer({target, fastStart:'in-memory', firstTimestampBehavior:'offset', video:{codec:'avc',width:W,height:H,frameRate:FPS}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
+    const L={muxer, target, err:null, frames:0, dropped:0, aPos:0, last:-1e9, lastKey:-1e9, t0:performance.now(), W, H};
+    L.vEnc=new VideoEncoder({output:(c,m)=>{ try{ muxer.addVideoChunk(c,m); }catch(e){ L.err=e; } }, error:e=>L.err=e}); L.vEnc.configure(vc.cfg);
+    L.aEnc=new AudioEncoder({output:mkAudioOut(muxer,ac,ch,sr), error:e=>L.err=e}); L.aEnc.configure(PR.cfg);
+    L.tap=EM.audio.newTap((l,r)=>{ if (L.err || L.aEnc.state!=='configured') return; const n=l.length, src={getChannelData:c=>c?r:l};
+      const ad=mkAD(src,0,n,ch,sr,Math.round(L.aPos*1e6/sr),PR.fmt); L.aEnc.encode(ad); ad.close(); L.aPos+=n; });
+    L.grab=()=>{ const t=performance.now(); if (L.err || t-L.last<15) return;
+      if (L.vEnc.encodeQueueSize>3){ L.dropped++; return; } // the encoder is behind: skip a frame rather than stall the picture
+      if (cv.width!==W+(cv.width&1) || cv.height!==H+(cv.height&1)) return; // picture size changed mid-recording
+      L.last=t; const ts=Math.round((t-L.t0)*1000), key=t-L.lastKey>=2000; if (key) L.lastKey=t;
+      const vf=new VideoFrame(cv,{timestamp:ts, duration:Math.round(1e6/FPS), visibleRect:{x:0,y:0,width:W,height:H}}); L.vEnc.encode(vf,{keyFrame:key}); vf.close(); L.frames++; };
+    EM.output.post.push(L.grab); live=L; return true;
+  }
+  async function stopLive(){
+    const L=live; live=null; const i=EM.output.post.indexOf(L.grab); if (i>=0) EM.output.post.splice(i,1);
+    ev.dispatchEvent(new Event('change')); EM.ui.toast('Finishing the video…');
+    try{ await L.tap.stop(); await L.vEnc.flush(); await L.aEnc.flush(); if (L.err) throw L.err; L.muxer.finalize();
+      EM.save(new Blob([L.target.buffer],{type:'video/mp4'}), fname('mp4'));
+    } catch(e){ EM.ui.toast('Recording failed: '+(e.message||e)); console.error(e); }
+    finally { try{ L.vEnc.state!=='closed'&&L.vEnc.close(); L.aEnc.state!=='closed'&&L.aEnc.close(); }catch(_){} ev.dispatchEvent(new Event('change')); }
+  }
   async function startVideo(){
     await EM.audio.init(); await EM.audio.resume();
     if (S.get('rec.fromStart') && EM.track.file){ EM.track.seek(0); await EM.track.play(); }
+    if (window.VideoEncoder && window.AudioEncoder && window.VideoFrame){ let ok=false; try{ ok=await startLive(); }catch(e){ console.warn('live encoder',e); }
+      if (ok){ recStart=performance.now(); ev.dispatchEvent(new Event('change')); return; } }
     // grab each frame right after it is drawn (not on a separate 60 fps timer, which repeats and drops frames)
     const cv=EM.output.canvas; let vs=cv.captureStream(0), vt=vs.getVideoTracks()[0];
     if (vt && typeof vt.requestFrame==='function'){ let last=0; grab=()=>{ const t=performance.now(); if (t-last>=15){ last=t; vt.requestFrame(); } }; EM.output.post.push(grab); }
@@ -4339,7 +4383,7 @@ EM.recorder = (function(){
     rec.onstop=()=>{ unGrab(); const type=(m||'video/webm').split(';')[0]; EM.save(new Blob(chunks,{type}), fname(type.includes('mp4')?'mp4':'webm')); rec=null; ev.dispatchEvent(new Event('change')); };
     rec.start(1000); recStart=performance.now(); ev.dispatchEvent(new Event('change'));
   }
-  function stopVideo(){ if (rec && rec.state!=='inactive') rec.stop(); }
+  function stopVideo(){ if (live) return stopLive(); if (rec && rec.state!=='inactive') rec.stop(); }
   async function startWav(){ await EM.audio.init(); await EM.audio.resume(); EM.audio.capture.start(); wavOn='wav'; recStart=performance.now(); ev.dispatchEvent(new Event('change')); }
   async function startTake(){ await EM.audio.init(); await EM.audio.resume(); if (EM.track.file){ EM.track.seek(0); await EM.track.play(); } EM.audio.capture.start(); wavOn='take'; recStart=performance.now(); ev.dispatchEvent(new Event('change')); }
   async function stopCapture(){ const kind=wavOn; wavOn=false; const buf=await EM.audio.capture.stop(); ev.dispatchEvent(new Event('change')); if (!buf) return null;
@@ -4351,8 +4395,9 @@ EM.recorder = (function(){
     const o=EM.audio.ctx.createBuffer(2,b-a+1,buf.sampleRate); o.copyToChannel(L.subarray(a,b+1),0); o.copyToChannel(R.subarray(a,b+1),1); return o; }
   let playSrc=null;
   function playTake(){ if (!take) return; if (playSrc){ playSrc.stop(); playSrc=null; return; } const c=EM.audio.ctx; playSrc=c.createBufferSource(); playSrc.buffer=take; playSrc.connect(EM.audio.master.out); playSrc.onended=()=>{ playSrc=null; ev.dispatchEvent(new Event('change')); }; playSrc.start(); ev.dispatchEvent(new Event('change')); }
-  return { startVideo, stopVideo, startWav, startTake, stopCapture, playTake, fname,
-    get videoOn(){ return !!rec; }, get captureOn(){ return wavOn; }, get take(){ return take; }, get playingTake(){ return !!playSrc; },
+  function saveTake(){ if (take) EM.save(EM.wav(take), fname('wav').replace(/\.wav$/,' - live take.wav')); }
+  return { saveTake, startVideo, stopVideo, startWav, startTake, stopCapture, playTake, fname,
+    get videoOn(){ return !!(rec||live); }, get liveStats(){ return live&&{frames:live.frames,dropped:live.dropped}; }, get captureOn(){ return wavOn; }, get take(){ return take; }, get playingTake(){ return !!playSrc; },
     get elapsed(){ return (performance.now()-recStart)/1000; }, on:(t,f)=>ev.addEventListener(t,f) };
 })();
 
@@ -5782,17 +5827,17 @@ EM.uiMix = function(root){
   const recV=button('● Record video',()=>RS.videoOn?RS.stopVideo():RS.startVideo(),{class:'rec',id:'recVid'});
   const recW=button('● Record WAV',()=>RS.captureOn?RS.stopCapture():RS.startWav(),{class:'rec',id:'recWav'});
   const takeB=button('● Record live take',()=>RS.captureOn?RS.stopCapture():RS.startTake(),{class:'rec',id:'takeBtn'});
-  const takeP=button('▶ Play take',()=>RS.playTake(),{id:'takePlay'});
+  const takeP=button('▶ Play take',()=>RS.playTake(),{id:'takePlay'}), takeS=button('Save take as WAV',()=>RS.saveTake(),{id:'takeSave'});
   const syncRec=()=>{ recV.textContent=RS.videoOn?'■ Stop video':'● Record video'; recV.classList.toggle('on',RS.videoOn);
     recW.textContent=RS.captureOn==='wav'?'■ Stop WAV':'● Record WAV'; recW.classList.toggle('on',RS.captureOn==='wav'); recW.disabled=RS.captureOn==='take';
     takeB.textContent=RS.captureOn==='take'?'■ Stop take':'● Record live take'; takeB.classList.toggle('on',RS.captureOn==='take'); takeB.disabled=RS.captureOn==='wav';
-    takeP.disabled=!RS.take; takeP.textContent=RS.playingTake?'■ Stop':'▶ Play take'; };
+    takeP.disabled=!RS.take; takeS.disabled=!RS.take; takeP.textContent=RS.playingTake?'■ Stop':'▶ Play take'; };
   RS.on('change',syncRec); syncRec();
   EM.loop.add('ui-rec', ()=>{ if (RS.videoOn||RS.captureOn) info.textContent='● REC '+RS.elapsed.toFixed(0)+' s'+(RS.captureOn==='take'?' · live take: play away, press Stop take when done':'');
-    else info.textContent=RS.take?`Live take ready: ${RS.take.duration.toFixed(1)} s. Render uses it when Sound is set to Live take.`:''; }, {phase:90, every:15});
+    else info.textContent=RS.take?`Live take ready: ${RS.take.duration.toFixed(1)} s. Set Sound to Live take below and press Render video for a clean MP4 of it. It isn\'t saved as a file unless you press Save take as WAV, and it is gone when the page reloads.`:''; }, {phase:90, every:15});
   const recSec=section('Record & render',{color:'red',key:'record',sub:'Record captures the picture and the whole mix live. Render makes an exact, high-quality MP4 from the track or your live take.'},
     row(recV, recW), toggle('rec.fromStart'), h('label',{class:'ctl'},h('span',{class:'lab'},'File name'),(()=>{ const i=h('input',{type:'text',value:S.get('rec.name'),'aria-label':'File name'}); i.oninput=()=>S.set('rec.name',i.value); return i; })()),
-    h('h3',{},'Render'), row(takeB, takeP), info, EM.uiRender ? EM.uiRender() : h('p',{class:'sub'},'Render is coming in the next step of the rebuild.'));
+    h('h3',{},'Render'), h('p',{class:'sub'},'Live take: record everything you play (synth, sampler, mic) into memory, then render it below as a clean, full-quality video.'), row(takeB, takeP, takeS), info, EM.uiRender ? EM.uiRender() : h('p',{class:'sub'},'Render is coming in the next step of the rebuild.'));
   root.append(consoleSec, vmix, recSec);
   render();
 };
@@ -5950,7 +5995,7 @@ EM.tour = (function(){
       {el:'[data-path="vx.every"]',t:'Auto on the beat',b:`<p><em>Cut</em> swaps instantly; <em>Auto</em> runs the transition; this does it every few bars by itself. The T-bar can also follow a signal.</p>`}]},
     record:{name:'Record & render',sub:'Save a video or WAV',steps:[
       {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp; for the cleanest file use Render below.</p>`},
-      {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) so a render can use it as its sound.</p>`},
+      {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
