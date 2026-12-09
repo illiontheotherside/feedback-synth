@@ -7273,7 +7273,7 @@ function aboutBuild(){
   ab=document.createElement('div'); ab.id='emAbout'; ab.setAttribute('role','dialog'); ab.setAttribute('aria-label','About Electric Mountain');
   ab.innerHTML=`<div class="case"><button class="x" data-a="close">✕ Close</button>
   <header class="brand"><h1>Electric <span>Mountain</span></h1><div class="sub">Audio-visual<br>synthesizers</div></header>
-  <p class="tagline"><span>Digital <b>+</b> real world creators</span></p>
+  <p class="tagline"><span>Reality Engineers</span></p>
   <p class="intro">Three instruments and a mixing desk in one rig. Switching devices keeps everything playing. Nothing is uploaded: your files and camera stay on your device.</p>
   <div class="rack">${MODS.map(([k,c,n,d,a,kn,o,r])=>`<section class="mod ${c}"><h2>${n}</h2><p>${d}</p><div class="pnl"><span class="jack"><i></i>${a}</span><span class="knob"><b style="--r:${r}"></b>${kn}</span><span class="jack"><i></i>${o}</span></div><button class="go" data-v="${k}">Open</button></section>`).join('')}</div>
   <div class="keys" aria-hidden="true"></div>
