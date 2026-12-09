@@ -1,25 +1,17 @@
 # Electric Mountain Synths
 
-`index.html` lists all three instruments. Each has a desktop and a phone version.
+`index.html` is the home page. Every instrument now lives in one app, `app.html`, which works on computers and phones
+(the layout picks itself) and switches views without reloading:
 
-## Feedback Synth (root of the site)
+- `app.html?view=feedback`: sound and visuals wired into each other, in one loop
+- `app.html?view=audio`: pictures, video or the camera turned into music
+- `app.html?view=video`: a track turned into visuals that cut and move with the sound
+- `app.html?view=mixing`: the mixing desk (console + video mixer)
 
-An audio synth and a video synth wired into each other, running entirely in the browser.
-The synth plays the picture (a scan line turns brightness, colour, detail and motion into notes, chords and drums),
-and the visuals listen to the synth (cuts, effects, feedback and generative art driven by the sound).
+The old addresses (`desktop.html`, `mobile.html`, `audio-synth/`, `video-synth/`, `mixing/`, `next/`) forward to the matching view.
 
-- `index.html` opens the right version for your device
-- `desktop.html` is the full desktop app (Chrome or Edge recommended; MIDI works there)
-- `mobile.html` is the phone and tablet version (touch layout, same features where the browser allows)
+## Classic rig (`classic/`)
+
+The previous rig (separate desktop and phone builds), kept as it was on 2026-12-09.
 
 Everything runs on your device; files, camera and microphone never leave it.
-
-## Audio Synth (`audio-synth/`)
-
-Pictures, video or the camera turned into music: a scan line reads the picture as a score.
-`audio-synth/desktop.html` (MIDI out, WAV + clip recording) and `audio-synth/mobile.html` (touch layout, front/back camera).
-
-## Video Synth (`video-synth/`)
-
-A track turned into visuals that cut and move with the sound, with effect modules and generative sources.
-`video-synth/desktop.html` (also offline MP4 render, output window, MIDI learn) and `video-synth/mobile.html` (touch layout, record video).
