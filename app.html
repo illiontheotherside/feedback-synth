@@ -212,6 +212,11 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .val{font-family:var(--f-led);font-size:12px;color:#ff7a3a;background:#140402;border-radius:2px;padding:1px 4px;text-shadow:0 0 6px #ff5a2e99;box-shadow:inset 0 1px 2px #000;letter-spacing:.04em}
 :root[data-type=ob] h1{background:#1d2c4a;color:#f4ecd6;font-size:25px;text-shadow:0 0 1px #f4ecd6,0 0 1px #f4ecd6;box-shadow:inset 0 0 0 2px #0006,inset 0 -3px 0 #0003}
 :root[data-type=ob] .tab,:root[data-type=ob] #synthSw a{font-size:11px;letter-spacing:.02em}
+
+/* granular reel */
+.granreel{display:block;width:100%;height:96px;margin:8px 0 2px;border-radius:3px;background:#0b0b0a;box-shadow:inset 0 1px 4px #000,0 0 0 1px #ffffff14;touch-action:none;cursor:crosshair}
+.granmsg{min-height:1.2em;margin:2px 0 6px}
+@media (pointer:coarse){.granreel{height:120px}}
 </style></head>
 <body>
 <script>
@@ -408,7 +413,7 @@ EM.mod = (function(){
    No AudioNode.prototype patching: sources ask for a strip and connect to strip.input. */
 EM.audio = (function(){
   const S = EM.state;
-  let ctx=null, master=null, capSum=null, tapNode=null, streamDest=null, ready=null;
+  let ctx=null, master=null, capSum=null, postBus=null, tapNode=null, streamDest=null, ready=null;
   const strips = new Map(); const order = [];
 
   const TAP_SRC = `
@@ -477,7 +482,8 @@ EM.audio = (function(){
     const n=mkNodes(ctx,false);
     const s={ id, label:opts.label||id, toSpeakers:opts.toSpeakers!==false, n, input:n.in, out:n.out, gate:n.out, peak:-90 };
     s.an=ctx.createAnalyser(); s.an.fftSize=256; s.buf=new Float32Array(256); n.out.connect(s.an);
-    if (opts.dest!==null) n.out.connect(opts.dest || (s.toSpeakers ? master.in : master.rec)); // dest:null = the caller routes it (synth voices go through the synth's effects)
+    if (opts.dest==='post') n.out.connect(postBus); // after the master bus: heard and recorded, but not in master.out (the granular sampler listens to master.out)
+    else if (opts.dest!==null) n.out.connect(opts.dest || (s.toSpeakers ? master.in : master.rec)); // dest:null = the caller routes it (synth voices go through the synth's effects)
     strips.set(id,s); order.splice(order.length-1,0,id);
     S.on('mix.ch.'+id, ()=>{ for (const k of order) apply(k); }); // solo affects every strip
     apply(id); return s;
@@ -509,6 +515,7 @@ EM.audio = (function(){
       ctx = new AC({latencyHint:'interactive'});
       master = makeMaster();
       capSum = ctx.createGain(); master.out.connect(capSum); master.rec.connect(capSum);
+      postBus = ctx.createGain(); postBus.connect(ctx.destination); postBus.connect(capSum);
       streamDest = ctx.createMediaStreamDestination(); capSum.connect(streamDest);
       const url = URL.createObjectURL(new Blob([TAP_SRC],{type:'application/javascript'}));
       try { await ctx.audioWorklet.addModule(url); }
@@ -537,7 +544,7 @@ EM.audio = (function(){
 
   return {
     init, strip, tap, strips, order, mkNodes, calc, setNodes, chOn, sig, P0, BANDS, n2f, n2g, n2q, fad2db, applyAll,
-    get ctx(){ return ctx; }, get master(){ return master; },
+    get ctx(){ return ctx; }, get master(){ return master; }, get capSum(){ return capSum; },
     get stream(){ return streamDest && streamDest.stream; },
     resume(){ return ctx && ctx.state!=='running' ? ctx.resume() : Promise.resolve(); },
     latency(){ return ctx ? { base: ctx.baseLatency||0, output: ctx.outputLatency||0 } : null; },
@@ -5538,7 +5545,7 @@ EM.synthLoop = (function(){
       av.style.width=(avS*100).toFixed(0)+'%'; va.style.width=(vaS*100).toFixed(0)+'%'; },{phase:90,every:3});
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
-  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -5722,22 +5729,37 @@ async function decodeMp4(ctx, ab, maxSec){
         say(sl,'Recording… '+secs.toFixed(1)+' s (tap Stop when done, max '+AMAX+' s)'+(R.tap.peak<.01&&secs>1.5?' · no sound yet: check the mic':'')); if (secs>=AMAX) recStop(i); },100); }
     sl.rec=R; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
   }
+  /* ---- record the rig: what the rig is playing right now, its picture (the output canvas, grabbed right after each frame) and sound ---- */
+  let rigGrab=null;
+  EM.output.post.push(out=>{ if (rigGrab) rigGrab(out); });
+  async function recRig(i){
+    const sl=SL[i], c=cfg(i), vid=c.out!=='audio'; await EM.audio.init(); await EM.audio.resume(); stopVoice(sl);
+    const out=document.getElementById('out'), R={rig:true, vid, noMic:'', t0:performance.now()};
+    R.tap=EM.audio.tap(EM.audio.capSum);   // everything you hear (granular and live input too), never this slot: it was just stopped
+    if (vid){ reset(sl,out.width,out.height); let last=0;
+      rigGrab=()=>{ const now=performance.now(), secs=(now-R.t0)/1000; if (now-last<1000/FPS-2) return; last=now; const want=Math.min(VMAX*FPS,Math.floor(secs*FPS)+1);
+        const f=grab(sl,out,false); while (sl.frames.length<want){ sl.frames.push(f); sl.diffs.push(0); } if (sl.frames.length>=VMAX*FPS) recStop(i); };
+      R.timer=setInterval(()=>say(sl,'Recording the rig… '+((performance.now()-R.t0)/1000).toFixed(1)+' s (tap Stop when done, max '+VMAX+' s)'),100); }
+    else { sl.frames=[]; sl.diffs=[]; R.timer=setInterval(()=>{ const secs=(performance.now()-R.t0)/1000; say(sl,'Recording the rig\'s sound… '+secs.toFixed(1)+' s (max '+AMAX+' s)'+(R.tap.peak<.005&&secs>1.5?' · nothing playing yet':'')); if (secs>=AMAX) recStop(i); },100); }
+    sl.rec=R; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
+  }
   async function recStop(i){
-    const sl=SL[i], R=sl.rec; if (!R) return; clearInterval(R.timer); sl.rec=null; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
-    const raw=R.tap?await R.tap.stop():null; R.stream.getTracks().forEach(t=>t.stop()); if (R.v) R.v.srcObject=null;
+    const sl=SL[i], R=sl.rec; if (!R) return; clearInterval(R.timer); if (R.rig) rigGrab=null; sl.rec=null; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
+    const raw=R.tap?await R.tap.stop():null; if (R.stream) R.stream.getTracks().forEach(t=>t.stop()); if (R.v) R.v.srcObject=null;
     if (R.vid && sl.frames.length<4){ say(sl,'Too short: record a little longer.'); sl.frames=[]; return; }
     let sound=null; const sr=EM.audio.ctx.sampleRate;
     if (raw && raw.length>sr*.2){ const l=raw.getChannelData(0), r=raw.getChannelData(1), n=raw.length; let pk=0; for (let k=0;k<n;k++) pk=Math.max(pk,Math.abs(l[k]),Math.abs(r[k]));
       let a=0, b=n-1;
-      if (!R.vid){ // mic take: trim the silence before the first sound and after the last
+      if (!R.vid && !R.rig){ // mic take: trim the silence before the first sound and after the last
         const th=Math.max(.004,pk*.04); while (a<n&&Math.abs(l[a])<th&&Math.abs(r[a])<th) a++; while (b>a&&Math.abs(l[b])<th&&Math.abs(r[b])<th) b--;
         a=Math.max(0,a-Math.round(sr*.01)); b=Math.min(n-1,b+Math.round(sr*.15)); if (b-a<sr*.1){ a=0; b=n-1; } }
       const m=b-a+1, g=pk>0?Math.min(8,.9/pk):1; sound=new AudioBuffer({length:m,numberOfChannels:2,sampleRate:sr});
       const dl=sound.getChannelData(0), dr=sound.getChannelData(1); for (let k=0;k<m;k++){ dl[k]=l[a+k]*g; dr[k]=r[a+k]*g; } }
     if (!R.vid && !sound){ say(sl,'Too short: hold Record a little longer.'); return; }
-    const d=new Date(); sl.name=(R.vid?'Camera take ':'Mic take ')+[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')+(R.noMic?' (no sound)':'');
+    const d=new Date(); sl.name=(R.rig?'Rig take ':R.vid?'Camera take ':'Mic take ')+[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')+(R.noMic?' (no sound)':'');
     setSound(sl,sound,R.vid?sl.frames.length/FPS:AMAX); finish(i);
   }
+  function rig(i){ const sl=SL[i]; if (sl.rec) return recStop(i); return recRig(i); }
   function record(i){ const sl=SL[i]; if (sl.rec) return recStop(i); if (COARSE||sl.cap) return 'capture'; recStart(i); }
   /* ---- slices ---- */
   function peaks(curve,step,sens,mx,thrK,thrA,W,gap0,gap1){
@@ -5896,8 +5918,173 @@ async function decodeMp4(ctx, ab, maxSec){
       if (!c.show && sl.rec) recStop(i);
       last=c; }); }
 
-  return { N, SL, DEF, MODES, cfg, put, load, record, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
+  return { N, SL, DEF, MODES, cfg, put, load, record, rig, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
     on:(t,f)=>ev.addEventListener(t,f), get any(){ return SL.some(s=>s.dur); } };
+})();
+
+/* ---- sampler/gran.js ---- */
+/* Electric Mountain next · sampler/gran.js — Granular sampler (in the spirit of a Morphagene-style module).
+   A reel (a loaded sound, the starter reel, a piece of the track, or Live: a rolling buffer of what the rig is playing)
+   is cut into splices; grains are read from the chosen splice on the audio thread (AudioWorklet 'em-gran').
+   Gene size, density, slide (position), vari-speed scan, pitch, pitch spread, jitter, stereo width, reverse, envelope shape.
+   Free running, or each trigger (beat, hit, any sound/picture feature or modulator) fires a burst of grains.
+   Live mode: the worklet keeps writing master.out into a circular buffer; Feedback sends the granular back into it.
+   The granular strip feeds the post-master bus, so master.out (what Live hears) never contains it except through Feedback. */
+EM.gran = (function(){
+  const S=EM.state;
+  const D=(p,v,m)=>S.define('gran.'+p,v,m);
+  D('on',false,{label:'Granular on'}); D('level',.8,{min:0,max:1.5,step:.01,label:'Level'});
+  D('size',.5,{min:0,max:1,step:.01,label:'Grain size'}); D('dens',.6,{min:0,max:1,step:.01,label:'Density'});
+  D('pos',0,{min:0,max:1,step:.01,label:'Position'}); D('scan',.25,{min:-2,max:2,step:.01,label:'Scan speed'});
+  D('pitch',0,{min:-24,max:24,step:.1,label:'Pitch (semitones)'}); D('quant',true,{label:'Whole semitones'});
+  D('spread',0,{min:0,max:1,step:.01,label:'Pitch spread'}); D('jit',.15,{min:0,max:1,step:.01,label:'Jitter'});
+  D('width',.5,{min:0,max:1,step:.01,label:'Stereo width'}); D('rev',0,{min:0,max:1,step:.01,label:'Reverse'});
+  D('shape',.5,{min:0,max:1,step:.01,label:'Grain shape'}); D('splice',0,{min:0,max:1,step:.01,label:'Splice'});
+  D('trig','none',{label:'Grains fire'}); D('burst',.3,{min:0,max:1,step:.01,label:'Grains per trigger'});
+  D('live',false,{label:'Live: the rig'}); D('freeze',false,{label:'Freeze'});
+  D('liveLen',8,{min:2,max:20,step:1,label:'Live buffer (s)'}); D('fb',.2,{min:0,max:.95,step:.01,label:'Feedback'});
+
+  const sizeS=v=>.01*Math.pow(200,v), densHz=v=>.5*Math.pow(160,v), burstN=v=>1+Math.round(v*7);
+  let node=null, strip=null, fbG=null, ready=null, reel=null, sent='', armed=true, live={peaks:null};
+  const vis={g:new Float32Array(0), head:0, n:0};
+  const ev=new EventTarget(); const say=t=>{ vis.msg=t; ev.dispatchEvent(new Event('msg')); };
+
+  const SRC=`
+  class EmGran extends AudioWorkletProcessor{
+    constructor(){ super(); this.L=null; this.R=null; this.n=0; this.lb=null; this.rb=null; this.ln=0; this.wp=0; this.filled=0;
+      this.p={on:0,size:.15,dens:10,pos:0,scan:0,pitch:0,spread:0,jit:.1,width:.5,rev:0,shape:.5,a:0,b:1,live:0,freeze:0,trig:0,level:.8,bn:3};
+      this.v=[]; this.next=0; this.head=0; this.burst=0; this.bnext=0; this.tick=0; this.tab=new Float32Array(1026); this.tabS=-1;
+      this.port.onmessage=e=>{ const d=e.data;
+        if (d.L){ this.L=d.L; this.R=d.R||d.L; this.n=d.L.length; this.head=0; }
+        if (d.clear){ this.L=null; this.n=0; }
+        if (d.liveLen){ this.ln=d.liveLen|0; this.lb=new Float32Array(this.ln); this.rb=new Float32Array(this.ln); this.wp=0; this.filled=0; }
+        if (d.p) Object.assign(this.p,d.p);
+        if (d.burst) this.burst=Math.min(64,this.burst+d.burst); }; }
+    mkTab(){ const s=this.p.shape, T=this.tab; this.tabS=s;
+      for (let i=0;i<=1024;i++){ const x=i/1024, hann=.5-.5*Math.cos(6.283185307*x); let y;
+        if (s<.5){ const k=s*2, perc=x<.02?x/.02:Math.pow(1-(x-.02)/.98,3); y=perc*(1-k)+hann*k; }
+        else { const k=(s-.5)*2, a=Math.max(.02,1-k*.96)/2, tk=x<a?.5-.5*Math.cos(Math.PI*x/a):x>1-a?.5-.5*Math.cos(Math.PI*(1-x)/a):1; y=hann*(1-k)+tk*k; }
+        T[i]=y; } T[1025]=0; }
+    spawn(off){ const p=this.p, live=!!(p.live&&this.lb); const B=live?this.ln:this.n; if (B<512||this.v.length>=96) return;
+      const g=Math.max(64,Math.round(p.size*sampleRate)), ratio=Math.pow(2,(p.pitch+(Math.random()*2-1)*p.spread*12)/12), rev=Math.random()<p.rev, inc=ratio*(rev?-1:1);
+      let c;
+      if (live){ const need=g*ratio*.5+256, room=Math.max(0,this.filled-2*need); let f=p.pos+(Math.random()*2-1)*p.jit*.25; f=Math.max(0,Math.min(1,f)); c=this.wp-need-f*room; }
+      else { const a=p.a*B, len=Math.max(512,(p.b-p.a)*B); let f=p.pos+this.head+(Math.random()*2-1)*p.jit*.5; f-=Math.floor(f); c=a+f*len; }
+      const pan=(Math.random()*2-1)*p.width, q=(pan+1)*Math.PI/4;
+      this.count=(this.count||0)+1; this.v.push({pos:c-inc*g/2, inc, t:-off, len:g, gl:Math.cos(q)*1.41, gr:Math.sin(q)*1.41, live}); }
+    process(ins,outs){ const o=outs[0], L=o[0], R=o[1]||o[0], N=L.length, p=this.p, live=!!(p.live&&this.lb), inp=ins[0];
+      if (p.shape!==this.tabS) this.mkTab();
+      if (live && !p.freeze && inp && inp.length){ const a=inp[0], b=inp[1]||inp[0]; for (let k=0;k<N;k++){ this.lb[this.wp]=a[k]; this.rb[this.wp]=b[k]; if (++this.wp>=this.ln) this.wp=0; } this.filled=Math.min(this.ln,this.filled+N); }
+      const ready=live?this.filled>sampleRate*.3:this.n>0;
+      if (p.on && ready){
+        if (!live){ const len=Math.max(512,(p.b-p.a)*this.n); this.head+=p.scan*N/len; this.head-=Math.floor(this.head); }
+        if (!p.trig){ const iv=sampleRate/Math.max(.2,p.dens); this.next-=N; let guard=0; while (this.next<=0 && guard++<32){ this.spawn(Math.max(0,N+this.next)); this.next+=iv*(1+(Math.random()-.5)*p.jit); } if (this.next<=0) this.next=iv; }
+        if (this.burst>0){ this.bnext-=N; while (this.burst>0 && this.bnext<=0){ this.spawn(Math.max(0,N+this.bnext)); this.burst--; this.bnext+=Math.max(64,p.size*sampleRate*.5/Math.max(1,p.bn)); } } else this.bnext=0;
+      } else if (!p.on){ this.burst=0; }
+      const amp=p.level/Math.sqrt(Math.max(1,(p.trig?p.bn:p.dens*p.size)*.8)), T=this.tab;
+      for (let j=this.v.length-1;j>=0;j--){ const v=this.v[j], BL=v.live?this.lb:this.L, BR=v.live?this.rb:this.R, BN=v.live?this.ln:this.n;
+        if (!BL||BN<2){ this.v.splice(j,1); continue; }
+        const ks=1024/v.len;
+        for (let k=0;k<N;k++){ if (v.t<0){ v.t++; continue; } if (v.t>=v.len) break;
+          let x=v.pos; if (x<0||x>=BN) x-=Math.floor(x/BN)*BN; const i0=x|0, fr=x-i0, i1=i0+1<BN?i0+1:0;
+          const ti=v.t*ks, t0=ti|0, e=(T[t0]+(T[t0+1]-T[t0])*(ti-t0))*amp;
+          L[k]+=(BL[i0]+(BL[i1]-BL[i0])*fr)*e*v.gl; R[k]+=(BR[i0]+(BR[i1]-BR[i0])*fr)*e*v.gr; v.pos+=v.inc; v.t++; }
+        if (v.t>=v.len) this.v.splice(j,1); }
+      if ((++this.tick&7)===0){ const m=Math.min(48,this.v.length), g=new Float32Array(m);
+        for (let j=0;j<m;j++){ const v=this.v[j], BN=v.live?this.ln:this.n; let x=v.pos-Math.floor(v.pos/BN)*BN; g[j]=v.live?1-(((this.wp-x)%BN+BN)%BN)/BN:x/BN; }
+        const msg={g, n:this.v.length, count:this.count||0, head:live?1:(p.a+((p.pos+this.head)%1)*(p.b-p.a)), filled:live?this.filled/this.ln:0};
+        if (live && (this.tick&63)===0){ const P=new Float32Array(300), st=this.ln/300; for (let b=0;b<300;b++){ let mx=0; const s0=this.wp+Math.floor(b*st); for (let k=0;k<st;k+=48){ const i=(s0+k|0)%this.ln, a=Math.abs(this.lb[i]); if (a>mx) mx=a; } P[b]=mx; } msg.peaks=P; }
+        this.port.postMessage(msg); }
+      return true; }
+  }
+  registerProcessor('em-gran', EmGran);`;
+
+  async function ensure(){
+    if (ready) return ready;
+    ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
+      const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
+      node=new AudioWorkletNode(ctx,'em-gran',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});
+      strip=A.strip('gran',{label:'Granular',dest:'post'}); node.connect(strip.input);
+      A.master.out.connect(node);                                       // Live hears the rig (without the granular itself)
+      const d=ctx.createDelay(.05); d.delayTime.value=.01; fbG=ctx.createGain(); fbG.gain.value=0; strip.out.connect(d); d.connect(fbG); fbG.connect(node); // Feedback
+      node.port.onmessage=e=>{ const m=e.data; vis.g=m.g; vis.n=m.n; vis.count=m.count; vis.head=m.head; vis.filled=m.filled; if (m.peaks) live.peaks=m.peaks; };
+      node.port.postMessage({liveLen:Math.round(S.get('gran.liveLen')*ctx.sampleRate)});
+      if (reel) sendReel(); sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
+      return node; })();
+    return ready;
+  }
+
+  /* ---- reels ---- */
+  function peaksOf(L,R,bins=600){ const P=new Float32Array(bins), st=L.length/bins; for (let b=0;b<bins;b++){ let mx=0; const s0=Math.floor(b*st), s1=Math.min(L.length,Math.floor((b+1)*st)); for (let k=s0;k<s1;k+=8){ const a=Math.max(Math.abs(L[k]),Math.abs(R[k])); if (a>mx) mx=a; } P[b]=mx; } return P; }
+  function onsets(L,sr,max=12){ const hop=1024, n=Math.floor(L.length/hop), E=new Float32Array(n);
+    for (let i=0;i<n;i++){ let s=0; for (let k=0;k<hop;k++){ const v=L[i*hop+k]; s+=v*v; } E[i]=Math.log(1e-6+s/hop); }
+    const c=[]; for (let i=2;i<n-1;i++){ const d=E[i]-Math.max(E[i-1],E[i-2]); if (d>1.2 && E[i]>-12) c.push({i,d}); }
+    c.sort((a,b)=>b.d-a.d); const pick=[], gap=Math.round(.25*sr/hop);
+    for (const x of c){ if (pick.length>=max-1) break; if (pick.every(y=>Math.abs(y-x.i)>=gap)) pick.push(x.i); }
+    return [0,...pick.sort((a,b)=>a-b).map(i=>i*hop/L.length).filter(f=>f>.01&&f<.99)]; }
+  function setReel(buf,name){
+    const sr=buf.sampleRate, max=Math.min(buf.length,Math.round(60*sr)); let L=buf.getChannelData(0).slice(0,max), R=(buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0)).slice(0,max);
+    let pk=0; for (let k=0;k<max;k++) pk=Math.max(pk,Math.abs(L[k]),Math.abs(R[k])); if (pk>0&&pk<.5){ const g=.8/pk; for (let k=0;k<max;k++){ L[k]*=g; R[k]*=g; } }
+    reel={L,R,sr,name,dur:max/sr,peaks:peaksOf(L,R),splices:onsets(L,sr)};
+    if (S.get('gran.live')) S.set('gran.live',false);
+    sendReel(); say(name+' · '+reel.dur.toFixed(1)+' s · '+reel.splices.length+' splices'); ev.dispatchEvent(new Event('reel'));
+  }
+  function sendReel(){ if (node&&reel) node.port.postMessage({L:reel.L.slice(),R:reel.R.slice()}); }
+  async function load(f){ say('Reading '+f.name+'…'); await ensure(); const ab=await f.arrayBuffer(); const b=await (EM.sampler&&EM.sampler.decodeAny?EM.sampler.decodeAny(EM.audio.ctx,ab,60):EM.audio.ctx.decodeAudioData(ab)).catch(()=>null);
+    if (!b){ say("That file's sound couldn't be read."); return; } setReel(b,f.name.replace(/\.[^.]+$/,'')); }
+  async function fromTrack(){ await ensure(); if (!EM.track.file){ say('Load a track first (Music, at the top).'); return; } say('Reading the track…');
+    const full=await EM.track.decode(EM.audio.ctx.sampleRate); if (!full){ say("The track's sound couldn't be read."); return; }
+    const sr=full.sampleRate, t0=Math.max(0,Math.min(full.duration-1,EM.track.time||0)), a=Math.floor(t0*sr), n=Math.min(full.length-a,Math.round(30*sr));
+    const b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:sr}); for (let c=0;c<2;c++) b.getChannelData(c).set(full.getChannelData(Math.min(c,full.numberOfChannels-1)).subarray(a,a+n));
+    setReel(b,'Track from '+Math.floor(t0/60)+':'+String(Math.floor(t0%60)).padStart(2,'0')); }
+  /* starter reel: 8 s made on the spot: a dark minor pad, bell notes on the beat, dusty noise */
+  async function starter(){ await ensure(); const sr=EM.audio.ctx.sampleRate, n=8*sr, b=new AudioBuffer({length:n,numberOfChannels:2,sampleRate:sr}), L=b.getChannelData(0), R=b.getChannelData(1);
+    const pad=[55,110,130.81,164.81,196], bells=[440,523.25,659.25,587.33,392,493.88,440,329.63]; let seed=7; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+    for (let k=0;k<n;k++){ const t=k/sr; let l=0, r=0;
+      for (let j=0;j<pad.length;j++){ const f=pad[j], sw=Math.sin(6.2832*f*t)+.5*Math.sin(6.2832*f*2.003*t)+.25*Math.sin(6.2832*f*3.01*t), m=.5+.5*Math.sin(6.2832*(.13+j*.07)*t+j); l+=sw*m*(j%2?.6:1)*.06; r+=sw*m*(j%2?1:.6)*.06; }
+      const bi=Math.floor(t), bt=t-bi, bf=bells[bi%8], be=Math.exp(-bt*5)*Math.min(1,bt*400); const bell=(Math.sin(6.2832*bf*t)+.4*Math.sin(6.2832*bf*2.76*t))*be*.28; l+=bell*(bi%2?.7:1); r+=bell*(bi%2?1:.7);
+      const kt=t%.5, kick=Math.sin(6.2832*(45+90*Math.exp(-kt*30))*kt)*Math.exp(-kt*9)*.35; l+=kick; r+=kick;
+      const dust=rnd()<.0006?(rnd()*2-1)*.5:0; l+=dust; r+=dust*.8; L[k]=l; R[k]=r; }
+    setReel(b,'Starter reel'); }
+  function addSplice(){ if (!reel) return; const f=Math.max(.001,Math.min(.999,vis.head||0)); if (reel.splices.some(x=>Math.abs(x-f)<.01)) return; reel.splices.push(f); reel.splices.sort((a,b)=>a-b); ev.dispatchEvent(new Event('reel')); }
+  function clearSplices(){ if (!reel) return; reel.splices=[0]; ev.dispatchEvent(new Event('reel')); }
+  function clear(){ reel=null; if (node) node.port.postMessage({clear:1}); ev.dispatchEvent(new Event('reel')); say('Reel unloaded.'); }
+  function range(){ if (!reel) return [0,1]; const sp=reel.splices, i=Math.min(sp.length-1,Math.floor(S.get('gran.splice')*sp.length)); return [sp[i], sp[i+1]??1, i]; }
+
+  /* ---- per frame: parameters (modulated values) to the worklet, triggers ---- */
+  function step(){
+    if (!node) return; const g=k=>S.get('gran.'+k), [a,b]=range(), trig=g('trig');
+    const p={on:g('on')?1:0, size:sizeS(g('size')), dens:densHz(g('dens')), pos:g('pos'), scan:g('scan'), pitch:g('quant')?Math.round(g('pitch')):g('pitch'), spread:g('spread'), jit:g('jit'),
+      width:g('width'), rev:g('rev'), shape:+g('shape').toFixed(2), a, b, live:g('live')?1:0, freeze:g('freeze')?1:0, trig:trig==='none'||trig==='free'?0:1, level:g('level'), bn:burstN(g('burst'))};
+    const js=JSON.stringify(p); if (js!==sent){ sent=js; node.port.postMessage({p}); }
+    fbG.gain.setTargetAtTime(p.on&&p.live?g('fb'):0, EM.audio.ctx.currentTime, .05);
+    if (p.on && p.trig && !(EM.offline&&EM.offline.on)){ const v=EM.audio.sig(trig); if (armed && v>.55){ armed=false; node.port.postMessage({burst:p.bn}); } else if (v<.35) armed=true; }
+  }
+  EM.loop.add('gran', step, {phase:30});
+  S.on('gran.on', v=>{ if (v) ensure().then(()=>{ if (!reel && !S.get('gran.live')) starter(); }); });
+  S.on('gran.live', v=>{ if (v) ensure().then(()=>say('Live: grains from the last '+S.get('gran.liveLen')+' s of the rig. Feedback sends the granular back in.')); });
+  S.on('gran.liveLen', v=>{ if (node) node.port.postMessage({liveLen:Math.round(v*EM.audio.ctx.sampleRate)}); });
+
+  /* 🎲: brings the granular into the chain with new settings (and a reel if it has none) */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  async function randomize(){
+    await ensure(); const A=EM.audio, rigPlaying=A.master&&A.master.peak>-45;
+    if (!reel && !S.get('gran.live')){ if (rigPlaying && Math.random()<.6) S.set('gran.live',true); else await starter(); }
+    else if (rigPlaying && reel && Math.random()<.25) S.set('gran.live',!S.get('gran.live'));
+    const set=(k,v)=>S.set('gran.'+k,v);
+    set('size',R(.2,.8)); set('dens',R(.3,.85)); set('pos',R(0,1)); set('scan',pick([0,0,R(.05,.5),R(-.5,-.05),1,R(-1.5,1.5)]));
+    set('pitch',pick([0,0,0,-12,12,-24,7,-5,5,-7])); set('spread',Math.random()<.35?0:R(0,.4)); set('jit',R(0,.6)); set('width',R(.2,1));
+    set('rev',Math.random()<.5?0:R(0,.6)); set('shape',R(0,1)); set('splice',R(0,1)); set('burst',R(0,1)); set('fb',R(.05,.6)); set('level',R(.6,1));
+    set('trig',Math.random()<.6?'none':pick(['beat','onset','sKick','sHat','sSnare','m1','m2','m3','m4']));
+    if (EM.mod){ const L=Object.assign({},S.raw('mod.links')); delete L['gran.pos']; delete L['gran.pitch'];
+      if (Math.random()<.45) L['gran.pos']={src:pick(['m1','m2','m3','m4','bright','motion','level']),amt:R(.2,.5)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+      if (Math.random()<.2) L['gran.pitch']={src:pick(['m1','m2','m3','m4']),amt:R(.1,.25)*(Math.random()<.5?-1:1),min:-24,max:24,step:.1};
+      S.set('mod.links',L); }
+    set('on',true);
+  }
+  return { ensure, load, fromTrack, starter, setReel, addSplice, clearSplices, clear, range, randomize, vis, live, ev, sizeS, densHz,
+    get reel(){ return reel; }, get node(){ return node; }, get strip(){ return strip; }, get msg(){ return vis.msg||''; } };
 })();
 
 /* ---- ui/visuals.js ---- */
@@ -6066,10 +6253,11 @@ EM.uiSampler = (function(){
     const pic=h('div',{class:'grid'}, select(path,{key:'grid',label:'Pad grid',options:{2:'2 × 2',3:'3 × 3',4:'4 × 4'}}), slider(path,{key:'touch',label:'Picture sensitivity'}),
       slider(path,{key:'pitch',label:'Pitch'}), toggle(path,{key:'quant',label:'Snap to the beat'}), toggle(path,{key:'choke',label:'One slice at a time'}));
     const picNote=h('p',{class:'sub'},'Picture modes follow the synth\'s eyes: start the sound (Sound or Loop tab) and move in front of the picture it reads.');
+    const rigB=button('● Record the rig',()=>X.rig(i),{class:'rec rigrec',learn:'smp-rig-'+(i+1),title:'Record what the rig is playing: its picture and sound (sound only when Plays is Sound only). Then it gets cut into slices like any clip.'});
     const cam=select(path,{key:'cam',label:'Camera',options:{user:'Front / webcam',environment:'Back camera'}});
     const el=h('div',{class:'slot','data-slot':i+1},
       h('div',{class:'slothead'}, h('b',{},'Sampler '+(i+1)), i?button('Remove',()=>X.put(i,{show:false}),{class:'small'}):null),
-      row(button('Load video or sound',filePick(ACCEPT,false,([f])=>X.load(i,f)),{class:'primary'}), rec, button('Unload',()=>X.clear(i)), toggle(path,{key:'mute',label:'Mute'})),
+      row(button('Load video or sound',filePick(ACCEPT,false,([f])=>X.load(i,f)),{class:'primary'}), rec, rigB, button('Unload',()=>X.clear(i)), toggle(path,{key:'mute',label:'Mute'})),
       grid(select(path,{key:'out',label:'Plays',options:OUT}), select(path,{key:'mode',label:'Played by',options:MODE}), cam),
       msg, cv,
       grid(slider(path,{key:'vol',label:'Volume',min:0,max:1.5}), slider(path,{key:'bright',label:'Picture level'}), slider(path,{key:'sens',label:'Slice sensitivity'}),
@@ -6079,14 +6267,14 @@ EM.uiSampler = (function(){
     const sync=()=>{ const c=X.cfg(i), p=X.isPic(c.mode); el.hidden=!c.show; music.hidden=p; pic.hidden=!p; picNote.hidden=!p||!!(EM.AS&&EM.AS.isRunning()); cam.hidden=c.out==='audio'; };
     S.on(path,sync); sync(); if (EM.synth) EM.synth.onState(sync);
     X.on('msg',e=>{ if (e.detail===i) msg.textContent=sl.msg||'Nothing loaded'; });
-    X.on('rec',e=>{ if (e.detail===i){ rec.textContent=sl.rec?'■ Stop':'● Record'; rec.classList.toggle('on',!!sl.rec); } });
+    X.on('rec',e=>{ if (e.detail===i){ const rg=!!(sl.rec&&sl.rec.rig); rec.textContent=sl.rec&&!rg?'■ Stop':'● Record'; rec.classList.toggle('on',!!sl.rec&&!rg); rigB.textContent=rg?'■ Stop':'● Record the rig'; rigB.classList.toggle('on',rg); } });
     cards.push({el,cv,i,sync}); return el;
   }
   function build(){
     const add=button('＋ Add sampler',()=>{ for (let i=0;i<X.N;i++) if (!X.cfg(i).show){ X.put(i,{show:true}); return; } });
     const addSync=()=>{ add.disabled=Array.from({length:X.N},(_,i)=>X.cfg(i).show).every(Boolean); };
     for (let i=0;i<X.N;i++) S.on('smp.s'+(i+1),addSync);
-    root=section('Sampler',{color:'red',key:'sampler',sub:'Load a video or a sound file, or record: it gets cut into slices at its hits, and the music or the synth\'s picture plays the slices, picture, sound or both. A sampler with pictures joins the source pool; each has its own channel on the console.'},
+    root=section('Sampler',{color:'red',key:'sampler',sub:'Load a video or a sound file, record one, or record the rig itself: it gets cut into slices at its hits, and the music or the synth\'s picture plays the slices, picture, sound or both. A sampler with pictures joins the source pool; each has its own channel on the console.'},
       ...Array.from({length:X.N},(_,i)=>card(i)), row(add, h('span',{class:'sub'},'up to 6, each with its own clip or take')));
     addSync();
     EM.loop.add('ui-sampler',()=>{ if (!root.isConnected || root.closest('[hidden]')) return; for (const c of cards){ const sl=X.SL[c.i]; if (!c.el.hidden && (sl.rec || sl.dur && performance.now()-sl.lastT<1500 || !c.drawn)){ X.paint(c.i,c.cv); c.drawn=!sl.rec&&!!sl.dur||!sl.dur&&!sl.rec; } } },{phase:90,every:6});
@@ -6101,6 +6289,55 @@ EM.uiSampler = (function(){
     cards.forEach(c=>{ c.sync(); c.drawn=false; });
   }
   return { mountFor, build };
+})();
+
+/* ---- ui/gran.js ---- */
+/* Electric Mountain next · ui/gran.js — the Granular panel (Sound tab, under the Sampler):
+   reel buttons, the reel display (waveform, splices, play head, grains), the controls and the 🎲. */
+EM.uiGran = (function(){
+  const {h,slider,select,toggle,button,section,row,grid,filePick}=EM.ui, S=EM.state, G=EM.gran;
+  let cv=null, cx=null, root=null;
+  function draw(){
+    if (!cv||!root.isConnected||root.closest('[hidden]')) return;
+    const r=cv.getBoundingClientRect(), dpr=Math.min(2,devicePixelRatio||1), W=Math.max(10,Math.round(r.width*dpr)), H=Math.round(r.height*dpr);
+    if (cv.width!==W||cv.height!==H){ cv.width=W; cv.height=H; }
+    const x=cx, liveOn=S.get('gran.live'), reel=G.reel, P=liveOn?G.live.peaks:reel&&reel.peaks;
+    x.fillStyle='#0b0b0a'; x.fillRect(0,0,W,H);
+    if (!liveOn && reel){ const [a,b]=G.range(); x.fillStyle='#ffb3471f'; x.fillRect(a*W,0,(b-a)*W,H); }
+    if (P){ x.fillStyle=liveOn?'#7cf2c8':'#cfc9b8'; const n=P.length; for (let i=0;i<n;i++){ const y=Math.min(1,P[i])*H*.46; x.fillRect(i/n*W,H/2-y,Math.max(1,W/n),y*2||1); } }
+    else { x.fillStyle='#8a857a'; x.font=(12*dpr)+'px '+getComputedStyle(document.body).fontFamily; x.fillText(liveOn?'Listening to the rig…':'No reel yet: Starter reel, Load sound, From the track or Live',8*dpr,H/2+4*dpr); }
+    if (!liveOn && reel){ x.fillStyle='#ff8a1e'; for (const f of reel.splices){ x.fillRect(f*W-dpr/2,0,Math.max(1,dpr),H); x.beginPath(); x.moveTo(f*W,0); x.lineTo(f*W+5*dpr,0); x.lineTo(f*W,6*dpr); x.fill(); } }
+    if (liveOn){ const f=G.vis.filled||0; if (f<1){ x.fillStyle='#000a'; x.fillRect(0,0,(1-f)*W,H); } x.fillStyle='#ff3b30'; x.fillRect(W-2*dpr,0,2*dpr,H); }
+    else if (reel&&S.get('gran.on')){ x.fillStyle='#ff3b30'; x.fillRect((G.vis.head||0)*W-dpr,0,2*dpr,H); }
+    const g=G.vis.g||[]; x.fillStyle='#fff6d6';
+    for (let i=0;i<g.length;i++){ const y=H*(.15+.7*((i*0.618)%1)); x.globalAlpha=.85; x.beginPath(); x.arc(g[i]*W,y,2.2*dpr,0,6.283); x.fill(); } x.globalAlpha=1;
+  }
+  function pointer(e){ const r=cv.getBoundingClientRect(), f=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+    if (S.get('gran.live')){ S.set('gran.pos',+(1-f).toFixed(2)); return; }
+    const reel=G.reel; if (!reel) return; const sp=reel.splices; let i=0; while (i+1<sp.length && sp[i+1]<=f) i++;
+    S.set('gran.splice',+((i+.5)/sp.length).toFixed(3)); const a=sp[i], b=sp[i+1]??1; S.set('gran.pos',+((f-a)/((b-a)||1)).toFixed(2)); }
+  function build(mount){
+    cv=h('canvas',{class:'granreel','aria-label':'Granular reel: tap a splice to play it'}); cx=cv.getContext('2d');
+    cv.addEventListener('pointerdown',e=>{ pointer(e); cv.setPointerCapture(e.pointerId); }); cv.addEventListener('pointermove',e=>{ if (e.buttons) pointer(e); });
+    const msg=h('p',{class:'sub granmsg'},''); G.ev.addEventListener('msg',()=>{ msg.textContent=G.msg; });
+    const trigOpts=()=>EM.mod.options({none:'Free running (by Density)'});
+    const liveOnly=[slider('gran.liveLen'), slider('gran.fb')].map(e=>{ e.classList.add('granlive'); return e; });
+    const reelOnly=[slider('gran.scan'), slider('gran.splice')];
+    root=section('Granular',{color:'blu',key:'gran',sub:'Grains from a reel: a sound you load, the starter reel, a piece of the track, or Live, the last few seconds of the rig itself. Tap a splice to play it. Assign mod moves any of these sliders.'},
+      row(toggle('gran.on',{label:'On'}), button('🎲 Randomize',()=>G.randomize(),{learn:'random-gran',title:'New grain settings, and brings the granular into the chain'}), toggle('gran.live',{label:'Live: the rig'}), toggle('gran.freeze',{label:'Freeze'})),
+      row(button('Starter reel',()=>G.starter(),{id:'granStarter'}), button('Load sound',filePick('audio/*,video/*',false,([f])=>f&&G.load(f))), button('From the track',()=>G.fromTrack(),{title:'30 s of the loaded track, from where it is now'}),
+        button('+ Splice here',()=>G.addSplice(),{title:'Cut a new splice at the play head'}), button('Clear splices',()=>G.clearSplices()), button('Unload',()=>G.clear())),
+      cv, msg,
+      grid(slider('gran.size'), slider('gran.dens'), slider('gran.pos'), ...reelOnly, slider('gran.pitch'), slider('gran.spread'), slider('gran.jit'), slider('gran.width'), slider('gran.rev'), slider('gran.shape'),
+        select('gran.trig',{options:trigOpts}), slider('gran.burst'), slider('gran.level'), ...liveOnly),
+      row(toggle('gran.quant',{label:'Whole semitones'})));
+    const sync=()=>{ const lv=S.get('gran.live'); liveOnly.forEach(e=>e.hidden=!lv); reelOnly.forEach(e=>e.hidden=lv); };
+    S.on('gran.live',sync); sync();
+    mount.after(root);
+    EM.loop.add('ui-gran', draw, {phase:90, every:2});
+    return root;
+  }
+  return { build, draw };
 })();
 
 /* ---- ui/midi.js ---- */
@@ -6326,10 +6563,21 @@ EM.tour = (function(){
       {el:'[data-mod="arp"]',t:'Voices',b:`<p>Score, pad, spectral scanner, drums and texture each have an on switch, a sound and mappings: which picture feature moves which setting. The illi voices (Glide lead, Dark tape, Sub boom, Beatfreaq dust…) are in the Sound menus.</p>`},
       {el:'[data-sec="sampler"]',t:'Sampler',b:`<p>One sampler for sound and video: the next tour shows it.</p>`},
       {el:'#as-midiBtn',t:'MIDI out',b:`<p>Sends the score to your DAW or hardware: notes ch 1, pad ch 2, drums ch 10, sampler slots ch 11–16.</p>`}]},
+    gran:{name:'Granular',sub:'Clouds of tiny grains from any sound, or the rig itself',steps:[
+      {el:'[data-sec="gran"]',t:'Granular',b:`<p>The granular sampler plays many tiny pieces (<em>grains</em>) of a sound at once: smeared clouds, frozen chords, stutters, shimmer.</p>`},
+      {el:'#granStarter',t:'A reel',b:`<p>Start with the <em>Starter reel</em>, load a sound, or take 30 seconds <em>From the track</em>. It gets cut into splices at its hits.</p>`},
+      {el:'[data-path="gran.live"]',t:'Live: the rig',b:`<p>Grains from the last few seconds of whatever the rig is playing, as it plays. <em>Feedback</em> sends the granular back into that buffer so it grows into itself; <em>Freeze</em> holds it.</p>`},
+      {el:'.granreel',t:'The reel',b:`<p>Orange marks are splices; ${phone?'tap':'click'} one to play it. The red line is the play head and the dots are grains as they play.</p>`},
+      {el:'[data-path="gran.size"]',t:'Size and density',b:`<p><em>Grain size</em> runs from clicks to long smears; <em>Density</em> is how many grains start each second. Many long grains make a cloud.</p>`},
+      {el:'[data-path="gran.pos"]',t:'Position and scan',b:`<p><em>Position</em> picks where in the splice grains come from. <em>Scan speed</em> moves through it: 1 is normal speed, 0 stands still, below 0 plays backwards.</p>`},
+      {el:'[data-path="gran.pitch"]',t:'Pitch',b:`<p>Pitch every grain up or down; <em>Pitch spread</em> scatters them into clusters. <em>Reverse</em> flips some of them, <em>Grain shape</em> goes from plucks to soft swells to flat blocks.</p>`},
+      {el:'[data-path="gran.trig"]',t:'Grains fire',b:`<p>Free running, or each beat, hit, drum, picture change or modulator fires a burst of grains.</p>`},
+      {el:'[data-learn="random-gran"]',t:'Randomize',b:`<p>New grain settings, sometimes a modulator on Position, and it brings the granular into the chain. <em>Shift+R</em> can bring it in too. It has its own channel on the console.</p>`}]},
     sampler:{name:'Sampler',sub:'Chop a clip at its hits',steps:[
       {el:'[data-sec="sampler"]',t:'One Sampler',b:`<p>Load a video or a sound and it gets <em>cut into slices at its hits</em>. Up to six slots, each with its own console channel.</p>`},
       {el:'[data-slot="1"] .row button.primary',t:'Load a clip',b:`<p>Pick a video or sound file from your ${phone?'phone':'computer'}.</p>`},
       {el:'[data-slot="1"] button.rec',t:'…or record one',b:phone?`<p><em>Record</em> opens your camera app. Film a few seconds and it comes back sliced.</p>`:`<p><em>Record</em> films from your webcam and mic right here (mic only when Plays is Sound only). Press it again to stop.</p>`},
+      {el:'[data-learn="smp-rig-1"]',t:'…or record the rig',b:`<p><em>Record the rig</em> captures what the rig is playing right now, picture and sound, and slices it. Put it back in the pool and the synth samples itself.</p>`},
       {el:'[data-path="smp.s1#out"]',t:'Plays',b:`<p>What each slice plays: <em>video + sound</em>, video only, or sound only. With pictures, the slot joins the source pool.</p>`},
       {el:'[data-path="smp.s1#mode"]',t:'Played by',b:`<p><em>Music</em> modes fire slices on beats, hits or the bass, or scrub with loudness. <em>Picture</em> modes let the synth's eyes play them: motion pads, scan line, movement hits, in order.</p>`},
       {el:'[data-slot="1"] .smpstrip',t:'The slices',b:`<p>Each mark is a cut; ${tap.toLowerCase()} one to play it. Raise <em>Slice sensitivity</em> for more cuts.</p>`}]},
@@ -6362,7 +6610,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','visuals','mod','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','visuals','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -6514,7 +6762,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    EM.uiVisuals(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiGran.build(L.panes.sound.querySelector('#smpMount')); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
