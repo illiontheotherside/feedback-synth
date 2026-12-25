@@ -129,6 +129,25 @@ button.big{flex:1;font-size:18px;min-height:48px}
 #tourCard .tl button i{font-style:normal;text-transform:none;letter-spacing:0;font:400 12px var(--body);opacity:.75}
 #tourNudge{position:fixed;z-index:998;right:12px;bottom:12px;display:flex;gap:6px;align-items:center;background:#0d0d0d;border:1.5px solid #d9d9d2;border-radius:4px;padding:6px 6px 6px 10px;font:13px var(--body);color:#efefe9;box-shadow:0 6px 20px #000a}
 body.phone #tourNudge{bottom:calc(76px + env(safe-area-inset-bottom));left:12px;right:12px}
+/* Mod tab + Assign mod */
+.modcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.modcard{border:1px solid #ffffff22;border-radius:4px;padding:6px 8px;background:#ffffff08}
+.modcard.off{opacity:.75}
+.modcard .modhead{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
+.modcard .modhead b{font:700 14px var(--font);text-transform:uppercase;letter-spacing:.05em}
+.modcard .modhead .ctl .lab{display:none}
+.modscope{width:80px;height:17px;background:#00000055;border-radius:2px}
+.modcard .grid{margin-top:6px}
+.modassign-on input[type=range][data-path]{outline:1px dashed var(--red,#e5463f);outline-offset:2px}
+.modassign-on input[type=range][data-path^="synth.p"]{outline:none}
+button.modassign.on{background:var(--red,#e5463f);color:#fff}
+.ctl.modlinked{position:relative}
+.ctl.modlinked .lab::after{content:' ∿';color:var(--red,#e5463f);font-weight:700}
+.ctl .modbar{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:var(--red,#e5463f);pointer-events:none}
+#modpop{position:fixed;z-index:300;background:var(--panel);color:var(--text);border:2px solid var(--red,#e5463f);border-radius:6px;padding:10px 12px;box-shadow:0 8px 30px #0008;display:flex;flex-direction:column;gap:8px}
+#modpop .mph b{font:700 14px var(--font);text-transform:uppercase;letter-spacing:.04em}
+#modpop select{width:100%}
+.modlinks li{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 </style></head>
 <body>
 <script>
@@ -139,7 +158,7 @@ body.phone #tourNudge{bottom:calc(76px + env(safe-area-inset-bottom));left:12px;
    Scenes, settings persistence, MIDI learn and the UI all read and write here. */
 const EM = window.EM = window.EM || {};
 EM.state = (function(){
-  const data = {}, subs = new Map(), defs = new Map();
+  const data = {}, subs = new Map(), defs = new Map(); let ov = new Map(); // ov: live values from modulation (EM.mod), never saved
   const split = p => p.split('.');
   function get(p){ let o=data; for (const k of split(p)){ if (o==null) return undefined; o=o[k]; } return o; }
   function setRaw(p,v){ const ks=split(p); let o=data; for (let i=0;i<ks.length-1;i++){ o=o[ks[i]] ??= {}; } o[ks[ks.length-1]]=v; }
@@ -149,7 +168,10 @@ EM.state = (function(){
     define(p, def, meta={}){ defs.set(p,{def,...meta}); if (get(p)===undefined) setRaw(p, structuredClone(def)); return p; },
     meta: p => defs.get(p),
     paths: (filter)=>[...defs.keys()].filter(p=>!filter||filter(defs.get(p),p)),
-    get,
+    /* get: the live value (modulated if a mod link drives it). raw: the value the user set (what is saved). */
+    get(p){ if (ov.size){ const v=ov.get(p); if (v!==undefined) return v; } return get(p); },
+    raw: get,
+    overlay(m){ const old=ov; ov=m; for (const [p,v] of m) notify(p,v,'mod'); for (const p of old.keys()) if (!m.has(p)) notify(p,get(p),'mod'); },
     set(p,v,src){ if (get(p)===v) return; setRaw(p,v); notify(p,v,src); },
     reset(p){ const d=defs.get(p); if (d) this.set(p, structuredClone(d.def), 'reset'); },
     on(pre,fn){ if(!subs.has(pre)) subs.set(pre,new Set()); subs.get(pre).add(fn); return ()=>subs.get(pre).delete(fn); },
@@ -190,6 +212,125 @@ EM.loop = (function(){
     step(now, dt){ n++; for (const t of tasks) if (t.phase<90 && !(n % t.every)) t.fn(now, dt*t.every, n); },
     stats, get frame(){ return n; },
   };
+})();
+
+/* ---- core/mod.js ---- */
+/* Electric Mountain next · core/mod.js — the modulation system.
+   One bus of signals that anything can follow:
+     sound   level, bands, beat, hits… and the synth's own notes and drums   (from EM.analysis)
+     picture brightness, colour, motion, light / motion position…           (from the synth's eyes)
+     mods    8 modulators (m1…m8): LFO, Wogglebug-style random, Perlin drift, Turing machine, bouncing ball,
+             pendulum, logistic map, Euclidean rhythm, probability gate, cellular automaton, MATHS-style
+             envelope, slew, sample & hold, comparator, quantizer. A modulator can take any signal as its
+             input or trigger, including another modulator.
+   Every key lands in the analysis object A (so the visual mappings, the console automation and the video
+   mixer see it) and in the synth's feature object F (so the Sound-tab mappings see it).
+   Links: any slider (input[type=range][data-path]) can follow a signal: mod.links = {'path#key':{src,amt,min,max,step}}.
+   Linked values go through EM.state's overlay, so saved settings and scenes keep the slider's own value. */
+EM.mod = (function(){
+  const S=EM.state, N=8, clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v;
+  const SOUND={level:'Level',bass:'Bass',lowmid:'Low-mid',mid:'Mid',high:'Highs',centroid:'Tone brightness',beat:'Beat',onset:'Hit (onset)',flux:'Change (flux)',
+    sNote:'Synth notes',sKick:'Synth kick',sSnare:'Synth snare',sHat:'Synth hats',sChord:'Synth chord',sScan:'Synth scan line',lfoSlow:'LFO slow',lfoFast:'LFO fast',rand:'Random per beat'};
+  const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
+    motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
+  const TYPES={off:'Off',lfo:'LFO',random:'Random (smooth / stepped)',drift:'Drift (Perlin)',turing:'Turing machine',ball:'Bouncing ball',pendulum:'Pendulum',
+    logistic:'Logistic map (chaos)',euclid:'Euclidean rhythm',prob:'Probability gate',cell:'Cellular automaton',env:'Envelope (rise / fall)',
+    slew:'Slew (follow an input)',sh:'Sample & hold',gate:'Comparator (gate)',quant:'Quantizer (steps)'};
+  const SHAPE={off:'Shape',lfo:'Skew / pulse width',random:'Smoothness',drift:'Roughness',turing:'Change chance',ball:'Bounciness',pendulum:'Damping',logistic:'Chaos',
+    euclid:'Pulses (of 16)',prob:'Probability',cell:'Rule',env:'Rise ↔ fall',slew:'Rise ↔ fall',sh:'Smoothness',gate:'Threshold',quant:'Steps'};
+  const INPUT={off:'Input',lfo:'Restart on',random:'New value on',drift:'Input',turing:'Step on',ball:'Drop on',pendulum:'Kick on',logistic:'Step on',euclid:'Input',
+    prob:'Roll on',cell:'Step on',env:'Trigger',slew:'Input',sh:'Input',gate:'Input',quant:'Input'};
+  const NEEDS_IN=new Set(['slew','sh','gate','quant']), NO_IN=new Set(['off','drift','euclid']);
+  const SYNC={free:'Free (Rate)','0.25':'1/16','0.5':'1/8','1':'1 beat','2':'2 beats','4':'1 bar','8':'2 bars','16':'4 bars','32':'8 bars'};
+  const WAVES={sine:'Sine',tri:'Triangle',saw:'Saw up',ramp:'Saw down',square:'Square'};
+  const RULES=[30,90,110,150,184,54,60,102];
+  const DEF={type:'off',rate:.4,sync:'free',shape:.5,src:'none',wave:'sine'};
+  // the first four start ready to use (they move nothing until something picks them as a source)
+  const START=[{type:'lfo',rate:.3,wave:'sine'},{type:'random',sync:'1',shape:.4},{type:'drift',rate:.25,shape:.3},{type:'env',src:'beat',rate:.5,shape:.1}];
+  for (let i=1;i<=N;i++) S.define('mod.g'+i, {...DEF, ...(START[i-1]||{})}, {label:'Mod '+i});
+  S.define('mod.links', {}, {label:'Modulation links'});
+
+  /* the option list every "follows / source" menu uses */
+  function list(o={}){ const L=[['none',o.none||'— none —']];
+    for (const k in SOUND) L.push([k,'Sound · '+SOUND[k]]);
+    for (const k in PIC) L.push([k,'Picture · '+PIC[k]]);
+    for (let i=1;i<=N;i++) L.push(['m'+i,'Mod '+i]);
+    return L; }
+  const options=o=>Object.fromEntries(list(o));
+  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):k;
+
+  const fresh=()=>({ph:0,ph2:0,v:0,tgt:0,y:0,vy:0,th:0,w:0,reg:0xA5,cells:0x0180,step:-1,x:.37,env:0,stage:0,inHi:false,n0:Math.random(),n1:Math.random(),r0:0,r1:0});
+  let st=Array.from({length:N},fresh);
+  const out=new Float32Array(N), hist=Array.from({length:N},()=>new Float32Array(64)); let hi=0;
+  const beatSec=()=>(EM.clock&&EM.clock.beatMs?EM.clock.beatMs():500)/1000;
+  const period=g=>g.sync&&g.sync!=='free' ? Math.max(.02,beatSec()*parseFloat(g.sync)) : 1/(.02*Math.pow(500,clamp(+g.rate||0)));
+
+  function run(g, s, A, dt, rnd){
+    const t=g.type; if (!t||t==='off') return 0;
+    const has=g.src&&g.src!=='none', inp=has?clamp(+A[g.src]||0):0, sh=clamp(+g.shape||0), per=period(g);
+    let trig=false; if (has && !NEEDS_IN.has(t)){ if (!s.inHi && inp>.55){ s.inHi=true; trig=true; } else if (s.inHi && inp<.35) s.inHi=false; }
+    s.ph+=dt/per; let tick=false; if (s.ph>=1){ s.ph-=Math.floor(s.ph); tick=true; }
+    const step=tick||trig, decay=()=>{ s.env*=Math.exp(-dt/Math.max(.02,per*.35)); };
+    switch (t){
+      case 'lfo': { if (trig) s.ph=0; const p=s.ph;
+        switch (g.wave){ case 'tri': { const k=clamp(sh,.001,.999); return p<k?p/k:(1-p)/(1-k); }
+          case 'saw': return p; case 'ramp': return 1-p; case 'square': return p<(.05+.9*sh)?1:0;
+          default: return .5-.5*Math.cos(2*Math.PI*p); } }
+      case 'random': { if (step) s.tgt=rnd(); const tau=per*sh*.8; s.v+=(s.tgt-s.v)*(tau<1e-3?1:1-Math.exp(-dt/tau)); return s.v; }
+      case 'drift': { if (tick){ s.n0=s.n1; s.n1=rnd(); } const p=s.ph, a=s.n0+(s.n1-s.n0)*p*p*(3-2*p);
+        s.ph2+=dt*4/per; if (s.ph2>=1){ s.ph2-=Math.floor(s.ph2); s.r0=s.r1; s.r1=rnd()-.5; } const q=s.ph2, b=s.r0+(s.r1-s.r0)*q*q*(3-2*q);
+        return clamp(a+b*sh*.7); }
+      case 'turing': { if (step){ let bit=(s.reg>>7)&1; if (rnd()<sh) bit^=1; s.reg=((s.reg<<1)|bit)&255; } return s.reg/255; }
+      case 'ball': { const G=8/(per*per); s.vy-=G*dt; s.y+=s.vy*dt;
+        if (s.y<=0){ s.y=0; s.vy=-s.vy*(.35+.6*sh); if (s.vy<Math.sqrt(2*G*.01)) s.vy=0; }
+        if (trig || (!has && s.y===0 && s.vy===0)){ s.y=1; s.vy=0; } return clamp(s.y); }
+      case 'pendulum': { const w=2*Math.PI/per, c=sh*4/per; s.vy+=(-w*w*s.th-c*s.vy)*dt; s.th=clamp(s.th+s.vy*dt,-1,1);
+        if (trig || (!has && Math.abs(s.th)<.03 && Math.abs(s.vy)<.1*w)){ s.th=1; s.vy=0; } return .5+.5*s.th; }
+      case 'logistic': { if (step){ const r=3.5+.5*sh; s.x=r*s.x*(1-s.x); if (!(s.x>0&&s.x<1)) s.x=.37+rnd()*.2; } s.v+=(s.x-s.v)*Math.min(1,dt*40); return s.v; }
+      case 'euclid': { const n=16, k=1+Math.round(sh*15); if (tick){ s.step=(s.step+1)%n; if ((s.step*k)%n<k) s.env=1; else decay(); } else decay(); return s.env; }
+      case 'prob': { if (step && rnd()<sh) s.env=1; else decay(); return s.env; }
+      case 'cell': { if (step){ const r=RULES[Math.min(7,Math.floor(sh*8))], c=s.cells; let nx=0;
+          for (let i=0;i<16;i++){ const l=(c>>((i+1)&15))&1, m=(c>>i)&1, rr=(c>>((i+15)&15))&1; if ((r>>((l<<2)|(m<<1)|rr))&1) nx|=1<<i; }
+          s.cells=nx||0x0180; } const b=(s.cells>>4)&255; s.v+=(b/255-s.v)*Math.min(1,dt*30); return s.v; }
+      case 'env': { const rise=Math.max(.004,per*sh), fall=Math.max(.004,per*(1-sh));
+        if (trig || (!has && s.stage===0)) s.stage=1;
+        if (s.stage===1){ s.env+=dt/rise; if (s.env>=1){ s.env=1; s.stage=2; } } else if (s.stage===2){ s.env-=dt/fall; if (s.env<=0){ s.env=0; s.stage=0; } }
+        return s.env; }
+      case 'slew': { const T=inp>s.v?Math.max(.002,per*sh):Math.max(.002,per*(1-sh)); s.v+=(inp-s.v)*(1-Math.exp(-dt/T*3)); return s.v; }
+      case 'sh': { if (tick) s.tgt=inp; const tau=per*sh*.8; s.v+=(s.tgt-s.v)*(tau<1e-3?1:1-Math.exp(-dt/tau)); return s.v; }
+      case 'gate': { const tg=inp>sh?1:0; s.v+=(tg-s.v)*Math.min(1,dt*40); return s.v; }
+      case 'quant': { const n=2+Math.round(sh*14); return Math.round(inp*(n-1))/(n-1); }
+    }
+    return 0;
+  }
+
+  /* links -> state overlay */
+  function links(A){
+    const L=S.raw('mod.links')||{}, ov=new Map();
+    for (const lk in L){ const l=L[lk]; if (!l||!l.src||l.src==='none'||!l.amt) continue;
+      const i=lk.indexOf('#'), path=i<0?lk:lk.slice(0,i), key=i<0?null:lk.slice(i+1), v=clamp(+A[l.src]||0), mn=+l.min||0, mx=l.max==null?1:+l.max, span=(mx-mn)||1;
+      const q=x=>{ x=clamp(x,mn,mx); return l.step>=1?Math.round(x):x; };
+      if (key){ let o=ov.get(path); if (!o){ const r=S.raw(path); if (!r||typeof r!=='object') continue; o=Object.assign({},r); ov.set(path,o); }
+        const b=+o[key]; if (isFinite(b)) o[key]=q(b+l.amt*v*span); }
+      else { const b=+(ov.has(path)?ov.get(path):S.raw(path)); if (isFinite(b)) ov.set(path,q(b+l.amt*v*span)); } }
+    S.overlay(ov);
+  }
+
+  function step(now, dt){
+    const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (!A) return;
+    const F=EM.AS&&EM.AS.F_; if (F) for (const k in PIC) A[k]=+F[k]||0;
+    const rnd=EM.rnd||Math.random;
+    for (let i=0;i<N;i++){ const g=S.get('mod.g'+(i+1))||DEF; if (st[i].type!==g.type){ st[i]=fresh(); st[i].type=g.type; } const v=clamp(run(g, st[i], A, dt, rnd)); out[i]=v; A['m'+(i+1)]=v; }
+    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; }
+    links(A);
+    if (!off){ hi=(hi+1)%64; for (let i=0;i<N;i++) hist[i][hi]=out[i]; }
+  }
+  EM.loop.add('mod', step, {phase:14});
+
+  return { N, SOUND, PIC, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
+    reset(){ st=Array.from({length:N},fresh); out.fill(0); },
+    link(key, l){ const L=Object.assign({}, S.raw('mod.links')); if (l) L[key]=l; else delete L[key]; S.set('mod.links', L); },
+    linked:key=>(S.raw('mod.links')||{})[key] };
 })();
 
 /* ---- audio/engine.js ---- */
@@ -4131,7 +4272,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       say('Checking the sound encoder…'); const PR=await probeAudio(ac,abuf,s0,s1,ch,sr);
       aEnc=new AudioEncoder({output:aOut, error:e=>encErr=e}); aEnc.configure(PR.cfg);
       // a reproducible start: same seed = same edit
-      const an=mkAn(); EM.rnd=seeded(seed); EM.offline.on=true; EM.offline.A=an.A; EM.offline.wave=wave; EM.offline.now=0;
+      const an=mkAn(); EM.rnd=seeded(seed); if (EM.mod) EM.mod.reset(); EM.offline.on=true; EM.offline.A=an.A; EM.offline.wave=wave; EM.offline.now=0;
       const offBeat=an.on('beat',n=>EM.editor.onBeat(n)), offOn=an.on('onset',()=>EM.editor.onOnset());
       EM.output.resizeTo(W,H); const L=EM.editor.L; L.main=L.prev=L.ovl=null; EM.editor.cut('main'); EM.editor.cut('ovl');
       const dt=1/fps; let aPos=s0; const started=performance.now();
@@ -4257,7 +4398,7 @@ EM.scenes = (function(){
     EM.store.set(KEY,user); EM.store.set('em2-imported',1); return n; }
   /* settings persistence (everything with save !== false), debounced */
   let t=0; function persist(){ clearTimeout(t); t=setTimeout(()=>EM.store.set(SET, S.snapshot(m=>m.save!==false)), 400); }
-  function restore(){ const s=EM.store.get(SET); if (s) S.apply(s,'restore'); S.on('*', (v,p,src)=>{ if (src!=='restore') persist(); }); }
+  function restore(){ const s=EM.store.get(SET); if (s) S.apply(s,'restore'); S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
   return { snapshot, apply, recall, save, del, all, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
     addBuiltin(name, fn, o={}){ builtins.push({name, builtin:true, fn, views:o.views}); }, refresh:()=>changed(), get current(){ return current; }, on:(t,f)=>ev.addEventListener(t,f) };
 })();
@@ -4276,32 +4417,32 @@ EM.ui = (function(){
   /* slider bound to a numeric path, or to path+key inside an object value */
   function slider(path, o={}){
     const m=Object.assign({}, S.meta(path)||{}, o), key=o.key;
-    const get=()=>key?(S.get(path)||{})[key]:S.get(path), set=v=>key?S.set(path,Object.assign({},S.get(path),{[key]:v}),'ui'):S.set(path,v,'ui');
+    const get=()=>key?(S.raw(path)||{})[key]:S.raw(path), set=v=>key?S.set(path,Object.assign({},S.raw(path),{[key]:v}),'ui'):S.set(path,v,'ui');
     const inp=h('input',{type:'range',min:m.min??0,max:m.max??1,step:m.step??.01,'data-path':path+(key?'#'+key:''),'aria-label':m.label||path});
     const out=h('output',{class:'val'}); const sync=()=>{ inp.value=get(); out.textContent=fmt(+get(),m); }; sync();
     inp.addEventListener('input',()=>{ set(+inp.value); out.textContent=fmt(+inp.value,m); });
     inp.addEventListener('dblclick',()=>{ if (!key){ S.reset(path); } });
-    S.on(path, (v,p,src)=>{ if (src!=='ui' || p!==path) sync(); });
+    S.on(path, (v,p,src)=>{ if (src!=='mod' && (src!=='ui' || p!==path)) sync(); });
     return h('label',{class:'ctl slider'}, h('span',{class:'lab'},m.label||path), inp, out);
   }
   function select(path, o={}){
     const m=Object.assign({}, S.meta(path)||{}, o), key=o.key, opts=o.options||m.options||{};
-    const get=()=>key?(S.get(path)||{})[key]:S.get(path), set=v=>key?S.set(path,Object.assign({},S.get(path),{[key]:v}),'ui'):S.set(path,v,'ui');
+    const get=()=>key?(S.raw(path)||{})[key]:S.raw(path), set=v=>key?S.set(path,Object.assign({},S.raw(path),{[key]:v}),'ui'):S.set(path,v,'ui');
     const sel=h('select',{'data-path':path+(key?'#'+key:''),'aria-label':m.label||path}, Object.entries(typeof opts==='function'?opts():opts).map(([v,t])=>h('option',{value:v},t)));
-    const sync=()=>{ sel.value=get(); }; sync(); sel.addEventListener('change',()=>set(sel.value)); S.on(path,(v,p,src)=>{ if (src!=='ui') sync(); });
+    const sync=()=>{ sel.value=get(); }; sync(); sel.addEventListener('change',()=>set(sel.value)); S.on(path,(v,p,src)=>{ if (src!=='ui'&&src!=='mod') sync(); });
     return h('label',{class:'ctl select'}, h('span',{class:'lab'},m.label||path), sel);
   }
   function toggle(path, o={}){
     const m=Object.assign({}, S.meta(path)||{}, o), key=o.key;
-    const get=()=>key?(S.get(path)||{})[key]:S.get(path), set=v=>key?S.set(path,Object.assign({},S.get(path),{[key]:v}),'ui'):S.set(path,v,'ui');
+    const get=()=>key?(S.raw(path)||{})[key]:S.raw(path), set=v=>key?S.set(path,Object.assign({},S.raw(path),{[key]:v}),'ui'):S.set(path,v,'ui');
     const b=h('button',{type:'button',class:'tog','aria-pressed':'false','data-path':path+(key?'#'+key:'')}, m.label||path);
-    const sync=()=>{ b.setAttribute('aria-pressed', get()?'true':'false'); }; sync(); b.addEventListener('click',()=>set(!get())); S.on(path,(v,p,src)=>sync());
+    const sync=()=>{ b.setAttribute('aria-pressed', get()?'true':'false'); }; sync(); b.addEventListener('click',()=>set(!get())); S.on(path,(v,p,src)=>{ if (src!=='mod') sync(); });
     return b;
   }
   function button(label, fn, o={}){ return h('button',{type:'button',class:o.class||'',title:o.title,id:o.id,disabled:o.disabled,'data-learn':o.learn,onclick:fn},label); }
   /* mapping row: effect <- source, base, amount (used by visuals and synth matrices) */
   function mapRow(path, sources, o={}){
-    const m=S.meta(path)||{}; const get=()=>S.get(path), set=(k,v)=>S.set(path,Object.assign({},get(),{[k]:v}),'ui');
+    const m=S.meta(path)||{}; const get=()=>S.raw(path), set=(k,v)=>S.set(path,Object.assign({},get(),{[k]:v}),'ui');
     const src=h('select',{'aria-label':(m.label||'')+' source'}, Object.entries(sources).map(([v,t])=>h('option',{value:v},t)));
     const base=h('input',{type:'range',min:0,max:1,step:.01,'aria-label':(m.label||'')+' base'}), amt=h('input',{type:'range',min:-1,max:1,step:.01,'aria-label':(m.label||'')+' amount'});
     const live=h('i',{class:'live'});
@@ -4489,7 +4630,7 @@ const TARGETS=[
 ];
 function defMaps(){ const m={}; for (const [k,,d] of TARGETS) m[k]={...d}; return m; }
 EM.state.define('synth.p',{...DEF_P},{label:'Sound settings'}); EM.state.define('synth.maps',defMaps(),{label:'Sound mappings'});
-const S={ get p(){ return EM.state.get('synth.p'); }, set p(v){ EM.state.set('synth.p',v,'synth'); }, get maps(){ return EM.state.get('synth.maps'); }, set maps(v){ EM.state.set('synth.maps',v,'synth'); } };
+const S={ get p(){ return EM.state.raw('synth.p'); }, set p(v){ EM.state.set('synth.p',v,'synth'); }, get maps(){ return EM.state.get('synth.maps'); }, set maps(v){ EM.state.set('synth.maps',v,'synth'); } };
 
 const PRESETS={
   'Image score':{},
@@ -4520,7 +4661,7 @@ for (const [k,label] of TARGETS){
     <div class="sl"><span>base</span><input type="range" min="0" max="1" step="0.01" data-m="${k}" data-f="base">
     <span>amount</span><input type="range" min="-1" max="1" step="0.01" data-m="${k}" data-f="amt"></div>
     <div class="live"><i></i></div>`;
-  opt(d.querySelector('select'), FEATURES);
+  opt(d.querySelector('select'), EM.mod.list({none:'— fixed —'}));
   box.appendChild(d); liveBars[k]=d.querySelector('.live i');
 }
 let saveT=0; function save(){ clearTimeout(saveT); saveT=setTimeout(()=>{ EM.state.set('synth.p',{...S.p},'synth'); EM.state.set('synth.maps',structuredClone(S.maps),'synth'); },200); }
@@ -5347,7 +5488,7 @@ EM.synthLoop = (function(){
     window.EM_onSynthState=on=>{ for (const f of stateFns) f(on); if (on) EM.sources.pool.forEach(m=>{ if (m.type==='video') m.el.play().catch(()=>{}); }); };
     EM.sceneConverters.fromSound=fromSound; EM.sceneConverters.fromLinked=fromLinked;
     // a scene, an import or a Loop-tab control changed the sound settings: refresh the Sound tab and the live voices
-    const refresh=(v,p,src)=>{ if (src==='synth') return; AS.syncUI(); AS.onParam('pad.wave'); AS.onParam('master'); };
+    const refresh=(v,p,src)=>{ if (src==='synth'||src==='mod') return; AS.syncUI(); AS.onParam('pad.wave'); AS.onParam('master'); };
     S.on('synth.p',refresh); S.on('synth.maps',refresh);
     // linked scenes first (keys 1-5 in the feedback view), sound presets after the visual ones
     for (const sc of LBUILT) EM.scenes.addBuiltin(sc.name, ()=>applyLinked(sc), {views:['feedback']});
@@ -5379,7 +5520,7 @@ EM.sampler = (function(){
   const isPic=m=>m in MODES.picture;
   for (let i=0;i<N;i++) S.define('smp.s'+(i+1), Object.assign({},DEF,{show:i===0}), {label:'Sampler '+(i+1)});
   const cfg=i=>Object.assign({},DEF,S.get('smp.s'+(i+1)));
-  const put=(i,o)=>S.set('smp.s'+(i+1),Object.assign({},S.get('smp.s'+(i+1)),o),'smp');
+  const put=(i,o)=>S.set('smp.s'+(i+1),Object.assign({},S.raw('smp.s'+(i+1)),o),'smp');
   const COLS=['#7cf2c8','#ff5fa2','#ffcc66','#8fb4ff'], SCOL=['#b48cff','#ffb347','#5fe0ff','#7cf2c8','#ff5fa2','#ffcc66'];
   const tiny=document.createElement('canvas'); tiny.width=24; tiny.height=14; const tx=tiny.getContext('2d',{willReadFrequently:true});
   const SL=Array.from({length:N},(_,i)=>({i, frames:[], diffs:[], buf:null, rev:null, onset:null, hop:0, silent:true, dur:0, on:[0], w:0, h:0, name:'', note:'', msg:'',
@@ -5699,8 +5840,7 @@ async function decodeMp4(ctx, ab, maxSec){
 /* Electric Mountain next · ui/visuals.js — the Visuals tab */
 EM.uiVisuals = function(root){
   const {h,slider,select,toggle,button,mapRow,section,row,grid,toast,filePick}=EM.ui, S=EM.state, VD=EM.VD;
-  const FEATURES={none:'—',level:'Level',bass:'Bass',lowmid:'Low-mid',mid:'Mid',high:'High',centroid:'Brightness',beat:'Beat',onset:'Onset',flux:'Flux',
-    lfoSlow:'LFO slow',lfoFast:'LFO fast',rand:'Random/beat',sNote:'Synth notes',sKick:'Synth kick',sSnare:'Synth snare',sHat:'Synth hats',sChord:'Synth chord',sScan:'Synth scan line'};
+  const FEATURES=EM.mod.options({none:'—'}); // sound, picture and the 8 modulators
   EM.uiVisuals.FEATURES=FEATURES;
   const M=k=>mapRow('vis.map.'+k, FEATURES);
 
@@ -5723,7 +5863,7 @@ EM.uiVisuals = function(root){
     sel.value=(S.get('gen.nl')||{})[k]||'auto'; sel.onchange=()=>S.set('gen.nl',Object.assign({},S.get('gen.nl')||{},{[k]:sel.value}));
     return h('label',{class:'ctl select'},h('span',{class:'lab'},lab),sel); }));
   const color=(path,key,lab,def)=>{ const i=h('input',{type:'color','aria-label':lab}); const sync=()=>{ i.value=((S.get(path)||{})[key])||def; }; sync();
-    i.oninput=()=>S.set(path,Object.assign({},S.get(path)||def&&{} ,{[key]:i.value})); return h('label',{class:'ctl color'},h('span',{class:'lab'},lab),i); };
+    i.oninput=()=>S.set(path,Object.assign({},S.raw(path)||def&&{} ,{[key]:i.value})); return h('label',{class:'ctl color'},h('span',{class:'lab'},lab),i); };
   const G=EM.GEN;
   if (S.get('gen.orb')===undefined) S.set('gen.orb',{shape:'auto',pal:'auto'});
   const oilSel=h('select',{'aria-label':'Liquid light set'}, Object.keys(G.OIL_SETS||{}).map(n=>h('option',{},n)), h('option',{value:'custom'},'Custom'));
@@ -5749,7 +5889,7 @@ EM.uiVisuals = function(root){
   const MAIN=['zoom','disp','rgb','kal','rot','hue','sat','fb','glitch','flash','overlay','post','invert','speed'];
   const presetSel=h('select',{'aria-label':'Visual scene'}, h('option',{value:''},'Visual scenes…'), Object.keys(VD.PRESETS).map(n=>h('option',{},n)));
   presetSel.onchange=()=>{ if (presetSel.value) EM.scenes.applyVisualPreset(presetSel.value); presetSel.value=''; };
-  const mapping=section('Sound → picture',{color:'yel',key:'mapping',sub:'Each effect follows a sound feature: base is where it sits, amount is how far the sound pushes it.'},
+  const mapping=section('Effect mappings',{color:'yel',key:'mapping',sub:'Each effect follows a signal: a sound feature, a picture feature or one of the modulators on the Mod tab. Base is where it sits, amount is how far the signal pushes it.'},
     row(presetSel, button('Randomize',()=>EM.scenes.randomizeVisuals())), h('div',{class:'maps'}, MAIN.map(M)));
 
   const vfb=h('div',{class:'mod'}, h('div',{class:'modhead'}, toggle('vis.fx.vfb',{key:'on',label:'Video feedback'})),
@@ -5779,9 +5919,8 @@ EM.uiVisuals = function(root){
 /* Electric Mountain next · ui/mix.js — the Mix tab: console, video mixer, Record & Render */
 EM.uiMix = function(root){
   const {h,slider,select,toggle,button,section,row,grid,toast,filePick}=EM.ui, S=EM.state, AU=EM.audio;
-  const SIG={none:'—',level:'Music: level',bass:'Music: bass',mid:'Music: mid',high:'Music: high',centroid:'Music: brightness',beat:'Music: beat',onset:'Music: onset',
-    sNote:'Synth: notes',sKick:'Synth: kick',sSnare:'Synth: snare',sHat:'Synth: hats',sChord:'Synth: chord',sScan:'Synth: scan line',
-    pBright:'Picture: brightness',pMotion:'Picture: motion',pEdges:'Picture: detail',pHue:'Picture: colour',pX:'Picture: light X',pY:'Picture: light Y',lfoSlow:'LFO slow',lfoFast:'LFO fast'};
+  const SIG=Object.assign(EM.mod.options({none:'—'}), {pBright:'Picture: brightness',pMotion:'Picture: motion',pEdges:'Picture: detail',pHue:'Picture: colour',pX:'Picture: light X',pY:'Picture: light Y'}); // last six: older saved automation
+  const SIGNEW=EM.mod.options({none:'—'});
   const PARAMS={fad:'Fader',pan:'Pan',wid:'Width'}; for (let i=0;i<4;i++){ PARAMS['g'+i]=`EQ ${i+1} gain`; PARAMS['f'+i]=`EQ ${i+1} freq`; }
   let sel='master';
   const strips=h('div',{class:'strips',role:'group','aria-label':'Channel strips'}), detail=h('div',{class:'stripdetail'});
@@ -5799,11 +5938,11 @@ EM.uiMix = function(root){
     const eq=h('div',{class:'eq'}, ...[0,1,2,3].map(i=>{ const P=chp(sel), band=k=>({label:k,min:0,max:1,step:.001});
       const sl=(k,l)=>{ const w=h('label',{class:'ctl slider'},h('span',{class:'lab'},l)); const inp=h('input',{type:'range',min:0,max:1,step:.001,'aria-label':`${s.label} EQ ${i+1} ${l}`});
         const out=h('output',{class:'val'}); const show=()=>{ const v=S.get(P).eq[i][k]; inp.value=v; out.textContent=k==='f'?Math.round(AU.n2f(v))+' Hz':k==='g'?AU.n2g(v).toFixed(1)+' dB':AU.n2q(v).toFixed(2); };
-        inp.oninput=()=>{ const c=structuredClone(S.get(P)); c.eq[i][k]=+inp.value; S.set(P,c,'ui'); show(); }; show(); w.append(inp,out); return w; };
+        inp.oninput=()=>{ const c=structuredClone(S.raw(P)); c.eq[i][k]=+inp.value; S.set(P,c,'ui'); show(); }; show(); w.append(inp,out); return w; };
       return h('div',{class:'band'},h('b',{},['Low','Low-mid','High-mid','High'][i]), sl('f','Freq'), sl('g','Gain'), sl('q','Q')); }));
     const autoList=h('ul',{class:'autolist'}); const renderAuto=()=>autoList.replaceChildren(...S.get('mix.auto').map((a,i)=>a.ch!==sel?null:h('li',{},`${PARAMS[a.p]} ← ${SIG[a.src]} × ${a.amt.toFixed(2)} `,
       button('×',()=>{ const l=S.get('mix.auto').slice(); l.splice(i,1); S.set('mix.auto',l); renderAuto(); },{title:'Remove'}))));
-    const ap=h('select',{'aria-label':'Parameter'},Object.entries(PARAMS).map(([v,t])=>h('option',{value:v},t))), as=h('select',{'aria-label':'Follows'},Object.entries(SIG).filter(([k])=>k!=='none').map(([v,t])=>h('option',{value:v},t)));
+    const ap=h('select',{'aria-label':'Parameter'},Object.entries(PARAMS).map(([v,t])=>h('option',{value:v},t))), as=h('select',{'aria-label':'Follows'},Object.entries(SIGNEW).filter(([k])=>k!=='none').map(([v,t])=>h('option',{value:v},t)));
     const aa=h('input',{type:'range',min:-1,max:1,step:.01,value:.3,'aria-label':'Amount'});
     renderAuto();
     detail.replaceChildren(h('h3',{},s.label), eq, h('div',{class:'auto'},h('b',{},'Automation'),h('p',{class:'sub'},'Let the music, the synth or the picture move this channel.'),
@@ -5820,7 +5959,7 @@ EM.uiMix = function(root){
   const vmix=section('Video mixer',{color:'yel',key:'vmix'}, toggle('vx.on'),
     grid(select('vx.a',{options:VSRC}), select('vx.b',{options:VSRC}), select('vx.tr')), tbar,
     row(button('Cut',()=>EM.mixer.cut()), button('Auto',()=>EM.mixer.go()), button('Load clip',clipLoad)),
-    grid(select('vx.dur'), select('vx.every'), slider('vx.key'), select('vx.tsrc',{options:SIG}), slider('vx.tamt')));
+    grid(select('vx.dur'), select('vx.every'), slider('vx.key'), select('vx.tsrc',{options:SIGNEW}), slider('vx.tamt')));
 
   /* record & render */
   const RS=EM.recorder, info=h('p',{class:'sub',id:'recInfo'});
@@ -5944,6 +6083,102 @@ EM.midi = (function(){
   return { feed:d=>onMidi({data:d}), button(){ const b=button('MIDI learn',()=>toggle(b),{title:'Map knobs and pads on a MIDI controller to any control'}); return b; }, info, clear(){ map={}; save(); }, get map(){ return map; } };
 })();
 
+/* ---- ui/mod.js ---- */
+/* Electric Mountain next · ui/mod.js — the Mod tab (8 modulators) and "Assign mod": tap any slider and pick
+   what moves it (sound, picture or a modulator) and by how much. Works the same on desktop and phone. */
+EM.uiMod = (function(){
+  const {h,slider,select,button,section,row,grid,toast}=EM.ui, S=EM.state, M=EM.mod;
+  let assigning=false, target=null, pop=null; const btns=new Set();
+  const linkable='input[type=range][data-path]';
+  const okPath=p=>p && !p.startsWith('synth.p') && !p.startsWith('mod.links');
+  const find=k=>{ try { return document.querySelector(`input[type=range][data-path="${k}"]`); } catch(e){ return null; } };
+  const nameOf=k=>{ const el=find(k), lab=el&&el.closest('.ctl')&&el.closest('.ctl').querySelector('.lab'); const t=(lab&&lab.textContent.trim())||(el&&el.getAttribute('aria-label'))||k;
+    const sec=el&&el.closest('[data-sec]'), st=sec&&sec.querySelector('h2'); return (st&&st.textContent!==t?st.textContent+' · ':'')+t; };
+
+  /* ---- one modulator card ---- */
+  function card(i){
+    const path='mod.g'+i, cfg=()=>S.raw(path)||M.DEF;
+    const scope=h('canvas',{class:'modscope',width:160,height:34,'aria-hidden':'true'});
+    const shape=slider(path,{key:'shape',label:'Shape',min:0,max:1,step:.01}), rate=slider(path,{key:'rate',label:'Rate',min:0,max:1,step:.01});
+    const src=select(path,{key:'src',label:'Input',options:M.options({none:'— none (runs by itself) —'})}), wave=select(path,{key:'wave',label:'Wave',options:M.WAVES});
+    const sync=select(path,{key:'sync',label:'Speed',options:M.SYNC});
+    const body=grid(sync, rate, shape, src, wave);
+    const el=h('div',{class:'modcard','data-modslot':i}, h('div',{class:'modhead'}, h('b',{},'Mod '+i), select(path,{key:'type',label:'Type',options:M.TYPES}), scope), body);
+    const lab=c=>c.querySelector('.lab');
+    const refresh=()=>{ const c=cfg(), off=c.type==='off'; body.hidden=off; el.classList.toggle('off',off);
+      rate.hidden=c.sync!=='free'; wave.hidden=c.type!=='lfo'; src.hidden=M.NO_IN.has(c.type);
+      lab(shape).textContent=M.SHAPE[c.type]||'Shape'; lab(src).textContent=M.INPUT[c.type]||'Input';
+      if (c.type==='lfo' && !['tri','square'].includes(c.wave)) shape.hidden=true; else shape.hidden=false; };
+    S.on(path,(v,p,s)=>{ if (s!=='mod') refresh(); }); refresh();
+    el.scope=scope; el.i=i; return el;
+  }
+  /* defaults that make sense when a type is first picked */
+  const START={lfo:{rate:.35,sync:'free',wave:'sine'},random:{sync:'1',shape:.4},drift:{rate:.25,shape:.3},turing:{sync:'0.5',shape:.15},ball:{rate:.45,shape:.6},
+    pendulum:{rate:.4,shape:.15},logistic:{sync:'0.5',shape:.85},euclid:{sync:'0.25',shape:.3},prob:{sync:'0.5',shape:.4},cell:{sync:'0.5',shape:0},
+    env:{src:'beat',rate:.5,shape:.1},slew:{src:'level',rate:.4,shape:.2},sh:{src:'bright',sync:'1',shape:0},gate:{src:'bass',shape:.6},quant:{src:'level',shape:.2}};
+  let lastType={}; for (let i=1;i<=M.N;i++){ lastType[i]=(S.raw('mod.g'+i)||{}).type;
+    S.on('mod.g'+i,(v,p,s)=>{ if (s!=='ui') { lastType[i]=(S.raw('mod.g'+i)||{}).type; return; } const c=S.raw('mod.g'+i); if (c.type!==lastType[i]){ lastType[i]=c.type; if (START[c.type]) S.set('mod.g'+i,Object.assign({},c,START[c.type]),'scene'); } }); }
+
+  /* ---- links list ---- */
+  const linkList=h('ul',{class:'autolist modlinks'});
+  function renderLinks(){ const L=S.raw('mod.links')||{}; const keys=Object.keys(L);
+    linkList.replaceChildren(...(keys.length?keys.map(k=>{ const l=L[k];
+      return h('li',{}, h('span',{}, nameOf(k)+' ← '+M.label(l.src)+' × '+(+l.amt).toFixed(2)+' '),
+        button('Edit',()=>{ const el=find(k); if (el){ const pane=el.closest('.pane'); if (pane&&pane.hidden&&EM.app.tabs.includes(pane.dataset.tab)) EM.app.setTab(pane.dataset.tab); open(el); } else toast('That control is not in this view.'); },{class:'small'}),
+        button('×',()=>M.link(k,null),{title:'Remove','class':'small'})); }):[h('li',{class:'sub'},'No links yet.')]));
+    mark(); }
+  function mark(){ const L=S.raw('mod.links')||{};
+    document.querySelectorAll('.ctl.modlinked').forEach(c=>{ const i=c.querySelector(linkable); if (!i||!L[i.dataset.path]){ c.classList.remove('modlinked'); const b=c.querySelector('.modbar'); if (b) b.remove(); } });
+    for (const k in L){ const el=find(k), c=el&&el.closest('.ctl'); if (!c) continue; c.classList.add('modlinked'); if (!c.querySelector('.modbar')) c.append(h('i',{class:'modbar'})); } }
+  S.on('mod.links',(v,p,s)=>{ if (s!=='mod') renderLinks(); });
+
+  /* ---- assign mode ---- */
+  function setAssign(on){ assigning=on; document.body.classList.toggle('modassign-on',on);
+    for (const b of btns){ b.textContent=on?'Done assigning':'Assign mod'; b.classList.toggle('on',on); }
+    if (!on) close(); else toast('Tap any slider to choose what moves it.',3000); }
+  function open(el){ close(); target=el; el.classList.add('learn-target'); const key=el.dataset.path, cur=M.linked(key)||{src:'none',amt:.5};
+    const srcSel=h('select',{'aria-label':'Moved by'}, M.list({none:'— nothing —'}).map(([v,t])=>h('option',{value:v},t))); srcSel.value=cur.src;
+    const amt=h('input',{type:'range',min:-1,max:1,step:.01,value:cur.amt,'aria-label':'Amount'}), amtOut=h('output',{class:'val'},(+cur.amt).toFixed(2));
+    const write=()=>{ amtOut.textContent=(+amt.value).toFixed(2); if (srcSel.value==='none'){ M.link(key,null); return; }
+      M.link(key,{src:srcSel.value, amt:+amt.value, min:+el.min, max:+el.max, step:+el.step||.01}); };
+    srcSel.onchange=write; amt.oninput=write;
+    pop=h('div',{id:'modpop',role:'dialog','aria-label':'Assign modulation'},
+      h('div',{class:'mph'}, h('b',{},nameOf(key))),
+      h('label',{class:'ctl select'},h('span',{class:'lab'},'Moved by'),srcSel),
+      h('label',{class:'ctl slider'},h('span',{class:'lab'},'Amount (left = opposite way)'),amt,amtOut),
+      h('p',{class:'sub'},'The slider stays where you set it; the signal pushes it from there. Modulators are on the Mod tab.'),
+      row(button('Remove',()=>{ M.link(key,null); close(); }), button('Done',close,{class:'primary'})));
+    document.body.append(pop);
+    const r=el.getBoundingClientRect(), pw=Math.min(340,innerWidth-24);
+    if (matchMedia('(max-width:760px)').matches){ Object.assign(pop.style,{left:'12px',right:'12px',bottom:'12px',top:'auto',width:'auto'}); }
+    else { const x=Math.min(innerWidth-pw-12, Math.max(12, r.left)), below=innerHeight-r.bottom>230; Object.assign(pop.style,{width:pw+'px',left:x+'px',top:(below?r.bottom+8:Math.max(12,r.top-238))+'px'}); }
+  }
+  function close(){ if (pop){ pop.remove(); pop=null; } if (target){ target.classList.remove('learn-target'); target=null; } }
+  document.addEventListener('pointerdown',e=>{ if (!assigning) return; if (pop && pop.contains(e.target)) return;
+    const el=e.target.closest(linkable); if (!el || !okPath(el.dataset.path)) return; e.preventDefault(); e.stopPropagation(); open(el); },true);
+  document.addEventListener('click',e=>{ if (assigning && !(pop&&pop.contains(e.target)) && e.target.closest(linkable)){ e.preventDefault(); e.stopPropagation(); } },true);
+  document.addEventListener('input',e=>{ if (assigning && !(pop&&pop.contains(e.target)) && e.target.matches&&e.target.matches(linkable)) e.stopPropagation(); },true);
+  addEventListener('keydown',e=>{ if (e.key==='Escape' && assigning) setAssign(false); });
+  function assignButton(){ const b=button(assigning?'Done assigning':'Assign mod',()=>setAssign(!assigning),{title:'Tap any slider and pick a sound, picture or modulator signal to move it',class:'modassign'}); btns.add(b); return b; }
+
+  /* ---- the tab ---- */
+  function build(pane){
+    const cards=Array.from({length:M.N},(_,i)=>card(i+1));
+    const mods=section('Modulators',{color:'red',key:'mods',sub:'Eight signal makers, inspired by modular synths. Each can run by itself, follow the tempo, or be pushed by a sound, picture or another modulator. Pick them as sources anywhere: effect mappings, the Sound tab, console automation, the video mixer, or any slider with Assign mod.'},
+      h('div',{class:'modcards'}, cards));
+    const links=section('Assign to any slider',{color:'blu',key:'modlinks',sub:'Press Assign mod, tap a slider anywhere in the rig, then choose what moves it: a sound feature, a picture feature or a modulator, and how far. Linked sliders show a moving line.'},
+      row(assignButton(), button('Clear all links',()=>{ if (confirm('Remove every modulation link?')) S.set('mod.links',{}); })), linkList);
+    pane.append(mods, links); renderLinks();
+    EM.loop.add('ui-mod',()=>{
+      if (!pane.hidden){ const hi=M.hi; for (const c of cards){ if (c.classList.contains('off')) continue; const g=c.scope.getContext('2d'), w=c.scope.width, ht=c.scope.height, H=M.hist[c.i-1];
+        g.clearRect(0,0,w,ht); g.strokeStyle='#e5463f'; g.lineWidth=2; g.beginPath(); for (let k=0;k<64;k++){ const v=H[(hi+1+k)%64], x=k/63*w, y=ht-2-v*(ht-4); k?g.lineTo(x,y):g.moveTo(x,y); } g.stroke(); } }
+      const L=S.raw('mod.links')||{}; for (const k in L){ const el=find(k); if (!el || !el.offsetParent) continue; const c=el.closest('.ctl'), bar=c&&c.querySelector('.modbar'); if (!bar) continue;
+        const i=k.indexOf('#'), v=i<0?S.get(k):(S.get(k.slice(0,i))||{})[k.slice(i+1)], mn=+el.min, mx=+el.max; bar.style.width=Math.max(0,Math.min(100,(v-mn)/((mx-mn)||1)*100))+'%'; }
+    },{phase:90,every:3});
+  }
+  return { build, button:assignButton, mark, renderLinks, setAssign, get assigning(){ return assigning; } };
+})();
+
 /* ---- ui/tour.js ---- */
 /* Electric Mountain next · ui/tour.js — guided tours: spotlight + card, Back / Next / End (Esc), a menu per view.
    Written for the new layout: one Sampler, one Record & render, one scene list (Perform), the console on Mix. */
@@ -5956,7 +6191,7 @@ EM.tour = (function(){
       {el:'#playBtn',t:'2 · Play',b:`<p>Press <em>Play</em>. The picture cuts on the beat and the effects follow the sound. ${phone?'':'Space also plays and pauses.'}</p>`},
       {el:'[data-path="listen.beatSrc"]',t:'Where the beats come from',b:`<p><em>Synth clock</em> locks cuts to the synth's tempo while it runs; <em>Detected</em> finds the beat in what is heard; <em>Tap tempo</em> follows your taps.</p>`},
       {el:'[data-sec="perform"] .scenebtns',t:'3 · Scenes',b:`<p>One scene list for everything: a scene recalls the sound, the visuals and the loop together. Keys <em>1–9</em> pick them; <em>Save</em> keeps your own.</p>`},
-      {el:'[data-learn="cut-main"]',t:'Perform',b:`<p>Cut by hand, tap the tempo, hold <em>Flash</em>. <em>MIDI learn</em> maps any slider or these buttons to a knob or pad on your controller.</p>`},
+      {el:'[data-learn="cut-main"]',t:'Perform',b:`<p>Cut by hand, tap the tempo, hold <em>Flash</em>. <em>MIDI learn</em> maps any slider or these buttons to a knob or pad on your controller; <em>Assign mod</em> lets a sound, picture or modulator move any slider.</p>`},
       {el:'#stage',t:'That’s it',b:`<p>The other tours show each part in detail. The <em>Tour</em> button at the top brings this menu back.</p>`}]},
     loop:{name:'The loop',sub:'Sound and picture playing each other',steps:[
       {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}.</p>`},
@@ -5982,25 +6217,32 @@ EM.tour = (function(){
       {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light and more). The music cuts between them.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
-      {el:'[data-sec="mapping"]',t:'Sound → picture',b:`<p>Each row links a <em>sound feature</em> (bass, loudness, beat, or the synth's notes and drums) to an effect. Presets and Randomize are at the top.</p>`},
+      {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and Randomize are at the top.</p>`},
       {el:'[data-sec="modules"]',t:'Feedback and echo',b:`<p>Video feedback makes trails and tunnels; echo repeats earlier frames in time with the beat.</p>`},
       {el:'[data-sec="looks"]',t:'Looks',b:`<p>Lens, pixel drift, analog video and motion looks live in these folds.</p>`}]},
     console:{name:'Console',sub:'Mix every sound',steps:[
       {el:'[data-sec="console"] .strips',t:'Audio console',b:`<p>Every sound has a strip: track, mic, each synth voice, each sampler slot, and the master with a limiter. Fader, pan, width, mute and solo.</p>`},
-      {el:'[data-sec="console"] .strips',t:'EQ and automation',b:`<p>${tap} a strip name for its 4-band EQ and automation: any setting can follow a sound or picture signal.</p>`},
+      {el:'[data-sec="console"] .strips',t:'EQ and automation',b:`<p>${tap} a strip name for its 4-band EQ and automation: any setting can follow a sound, picture or modulator signal. Faders, pan and width also take <em>Assign mod</em>.</p>`},
       {el:'[data-path="scenes.withMix"]',t:'Mix in scenes',b:`<p>Switch on to save and recall the console with scenes.</p>`}]},
     mixer:{name:'Video mixer',sub:'A/B buses, T-bar, transitions',steps:[
       {el:'[data-path="vx.on"]',t:'Video mixer',b:`<p>Bus <em>A</em> is on screen, bus <em>B</em> waits. Sources: the visuals, the synth's picture, a camera, a loaded clip, colour bars or black.</p>`},
       {el:'.tbar',t:'T-bar',b:`<p>Slide from A to B with the chosen transition: mix, wipes, iris, push, luma key or blend modes.</p>`},
       {el:'[data-path="vx.every"]',t:'Auto on the beat',b:`<p><em>Cut</em> swaps instantly; <em>Auto</em> runs the transition; this does it every few bars by itself. The T-bar can also follow a signal.</p>`}]},
+    mod:{name:'Modulation',sub:'Make anything move by itself',steps:[
+      {el:'.tab[data-tab="mod"]',t:'The Mod tab',b:`<p>Eight modulators, inspired by modular synths: LFOs, smooth and stepped random, Perlin drift, a Turing machine, a bouncing ball, a pendulum, chaos, Euclidean rhythms, envelopes, slew and more.</p>`},
+      {el:'[data-modslot="1"] [data-path="mod.g1#type"]',t:'Pick a type',b:`<p>Choose what Mod 1 does. The little screen next to it draws its signal.</p>`},
+      {el:'[data-modslot="1"] [data-path="mod.g1#sync"]',t:'Speed',b:`<p><em>Free</em> uses the Rate slider; the other choices lock it to the tempo, from 1/16 to 8 bars. <em>Shape</em> changes meaning with the type (skew, smoothness, bounciness, chance, pulses…).</p>`},
+      {el:'[data-modslot="1"] [data-path="mod.g1#src"]',t:'Input',b:`<p>A modulator can be pushed by a signal: the beat drops the ball or fires the envelope, motion steps the Turing machine, or another modulator restarts the LFO.</p>`},
+      {el:'#tab-mod button.modassign',t:'Assign mod',b:`<p>Press it, then ${tap.toLowerCase()} any slider in the rig and pick what moves it and how far: sound, picture or a modulator. Linked sliders show ∿ and a moving red line. Press <em>Done assigning</em> when finished.</p>`},
+      {el:'[data-sec="modlinks"] .modlinks',t:'Your links',b:`<p>Every link is listed here to edit or remove. Modulators and links are saved with scenes. Modulators also appear as sources in effect mappings, the Sound tab, console automation and the video mixer.</p>`}]},
     record:{name:'Record & render',sub:'Save a video or WAV',steps:[
       {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp; for the cleanest file use Render below.</p>`},
       {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
-  const PER={ feedback:['music','loop','sound','sampler','visuals','console','mixer','record'], audio:['music','sound','sampler','console','record'],
-    video:['music','visuals','sampler','mixer','record','console'], mixing:['console','mixer','record','visuals','sampler'] };
+  const PER={ feedback:['music','loop','sound','sampler','visuals','mod','console','mixer','record'], audio:['music','sound','sampler','mod','console','record'],
+    video:['music','visuals','mod','sampler','mixer','record','console'], mixing:['console','mixer','record','visuals','mod','sampler'] };
   const tours=()=>(PER[EM.app.view]||PER.video).map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -6052,8 +6294,8 @@ EM.tour = (function(){
 /* Electric Mountain next · ui/app.js — layout, views, transport, live controls, keyboard, boot */
 EM.app = (function(){
   const {h,slider,select,toggle,button,section,row,grid,toast,filePick}=EM.ui, S=EM.state;
-  const VIEWS={ feedback:['loop','sound','visuals','mix'], audio:['sound','mix'], video:['visuals','mix'], mixing:['mix','visuals'] };
-  const TABN={loop:'Loop',sound:'Sound',visuals:'Visuals',mix:'Mix'};
+  const VIEWS={ feedback:['loop','sound','visuals','mod','mix'], audio:['sound','mod','mix'], video:['visuals','mod','mix'], mixing:['mix','visuals','mod'] };
+  const TABN={loop:'Loop',sound:'Sound',visuals:'Visuals',mod:'Mod',mix:'Mix'};
   S.define('ui.tab','visuals',{scene:false}); S.define('ui.tabs',{},{scene:false}); // last tab in each view S.define('ui.hidden',false,{scene:false,save:false});
   const phone = EM.track.isPhone || matchMedia('(max-width:760px)').matches;
   let view = new URLSearchParams(location.search).get('view') || 'video';
@@ -6089,7 +6331,7 @@ EM.app = (function(){
       sceneBtns, row(allSel, sname, button('Save',()=>{ EM.scenes.save(sname.value||EM.scenes.current||'My scene'); toast('Scene saved'); }), button('Delete',()=>{ if (EM.scenes.current) EM.scenes.del(EM.scenes.current); })),
       row(button('Export',()=>EM.save(EM.scenes.exportJSON(),'electric-mountain-scenes.json')), button('Import',imp)),
       row(tapB, button('Cut main',()=>EM.editor.cut('main'),{learn:'cut-main'}), button('Cut overlay',()=>EM.editor.cut('ovl'),{learn:'cut-ovl'}), flash),
-      row(EM.midi.button(), EM.midi.info),
+      row(EM.midi.button(), EM.uiMod.button(), EM.midi.info),
       grid(slider('vis.master'), select('vis.size',{options:{'1280x720':'16:9 · 1280×720','1920x1080':'16:9 · 1920×1080','1080x1080':'1:1 · 1080×1080 (feed)','1080x1920':'9:16 · 1080×1920 (Reels/TikTok/Shorts)','1080x1350':'4:5 · 1080×1350 (IG portrait)'}})),
       row(phone?null:button('Open output window',()=>{ if (!EM.output.openPopup()) toast('Allow pop-ups to open the output window'); }), button('Fullscreen',fullscreen), button('Hide panel',()=>S.set('ui.hidden',true))));
   }
@@ -6139,14 +6381,14 @@ EM.app = (function(){
     if (firstRun && view==='feedback'){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiMix(L.panes.mix); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
-    keys(); EM.app.setView(view); EM.loop.start(); setTimeout(EM.output.fit,50);
+    EM.uiVisuals(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    keys(); EM.app.setView(view); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
   return { boot, get view(){ return view; }, get tabs(){ return VIEWS[view]; } };
 })();
 
-EM.SOUND_TAB_HTML="\n        <div class=\"row\"><button id=\"as-startBtn\" class=\"primary\" title=\"Space\">\u25b6 Start sound</button><select id=\"as-preset\" aria-label=\"Sound preset\"></select><button id=\"as-randBtn\" title=\"Randomize the sound\">\ud83c\udfb2 Random sound</button><span id=\"as-status2\" class=\"small\"></span><span id=\"as-clock\" class=\"small\" style=\"margin-left:auto\"></span></div>\n\n    <h2>1 \u00b7 The synth's own picture</h2>\n    <div class=\"sec\">\n      <div class=\"small\">The synth reads the finished visuals (Loop tab). Turn <i>Synth looks at</i> towards \"own picture\" to mix in this one too: an image, a video, your webcam or a demo. Add it to the visuals with \"Synth picture\" in the pool.</div>\n      <div class=\"row\">\n        <label class=\"btn primary\">Load image / video<input id=\"as-mediaFile\" type=\"file\" accept=\"image/*,video/*\"></label>\n        <button id=\"as-camBtn\" title=\"C\">Webcam</button>\n      </div>\n      <div class=\"row\"><select id=\"as-demoSel\" style=\"flex:1;min-width:0\"></select></div>\n      <div id=\"as-srcName\"></div>\n      <div class=\"row\" id=\"as-vidRow\" style=\"display:none\"><button id=\"as-vidPlay\">\u23f8 Pause video</button>\n        <label class=\"small\">Speed <select id=\"as-vidRate\"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></label></div>\n      <canvas id=\"as-meters\" width=\"600\" height=\"236\"></canvas>\n      <div class=\"row\"><label class=\"small\" style=\"flex:1\">Response (fast \u2194 smooth)<input data-k=\"response\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label class=\"small\"><input data-k=\"ovl\" type=\"checkbox\"> Show score</label></div>\n    </div>\n\n    <h2>2 \u00b7 Music</h2>\n    <div class=\"sec\">\n      <div class=\"row\"><label class=\"small\">Key <select data-k=\"key\" id=\"as-keySel\"></select></label>\n        <label class=\"small\">Scale <select data-k=\"scale\" id=\"as-scaleSel\"></select></label></div>\n      <div class=\"row\"><label class=\"small\"><input data-k=\"autoKey\" type=\"checkbox\"> Key follows colour</label>\n        <label class=\"small\">Octave <select data-k=\"octave\"><option value=\"-2\">-2</option><option value=\"-1\">-1</option><option value=\"0\">0</option><option value=\"1\">+1</option><option value=\"2\">+2</option></select></label></div>\n      <div class=\"row\"><label class=\"small\">Tempo <input data-k=\"bpm\" type=\"number\" min=\"30\" max=\"240\" step=\"1\"></label><button id=\"as-tapBtn\" title=\"T\">Tap</button>\n        <label class=\"small\" style=\"flex:1\">Swing<input data-k=\"swing\" type=\"range\" min=\"0\" max=\"0.6\" step=\"0.01\"></label></div>\n      <div class=\"row\"><label class=\"small\">Steps <select data-k=\"steps\"><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option></select></label>\n        <label class=\"small\">Scan <select data-k=\"scan\"><option value=\"lr\">Left \u2192 right</option><option value=\"rl\">Right \u2192 left</option><option value=\"pp\">Ping-pong</option><option value=\"tb\">Top \u2192 bottom</option></select></label></div>\n      <div class=\"row\"><label class=\"small\">Chords from <select data-k=\"chordFrom\"><option value=\"hue\">Colour (hue)</option><option value=\"cy\">Where the light is</option><option value=\"bright\">Brightness</option><option value=\"cycle\">Cycle i\u2013VI\u2013iv\u2013v</option><option value=\"emcycle\">Cycle i\u2013VII\u2013III\u2013VI (illi)</option></select></label></div>\n    </div>\n\n    <h2>3 \u00b7 Voices</h2>\n    <div class=\"sec mod\" data-mod=\"arp\">\n      <div class=\"modhead\"><label><input data-k=\"arp.on\" type=\"checkbox\"> Image score</label><span class=\"sub\">bright spots on the scan line \u2192 notes</span></div>\n      <div class=\"fxgrid\">\n        <label>Sound<select data-k=\"arp.wave\"><option value=\"triangle\">Soft (triangle)</option><option value=\"square\">Hollow (square)</option><option value=\"sawtooth\">Bright (saw)</option><option value=\"sine\">Pure (sine)</option><option value=\"fm\">Bell (FM)</option><option value=\"pluck\">Pluck</option><optgroup label=\"illi voices\"><option value=\"em-beep\">Beep bloop</option><option value=\"em-buzz\">Buzz loop</option><option value=\"em-glide\">Glide lead</option></optgroup></select></label>\n        <label>Notes at once<input data-k=\"arp.poly\" type=\"range\" min=\"1\" max=\"6\" step=\"1\"></label>\n        <label>Pitch rows<input data-k=\"arp.rows\" type=\"range\" min=\"6\" max=\"24\" step=\"1\"></label>\n        <label>Register<select data-k=\"arp.oct\"><option value=\"-1\">Low</option><option value=\"0\">Mid</option><option value=\"1\">High</option></select></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"pad\">\n      <div class=\"modhead\"><label><input data-k=\"pad.on\" type=\"checkbox\"> Pad</label><span class=\"sub\">chords that follow the picture</span></div>\n      <div class=\"fxgrid\">\n        <label>Sound<select data-k=\"pad.wave\"><option value=\"sawtooth\">Warm (saw)</option><option value=\"square\">Reed (square)</option><option value=\"triangle\">Soft (triangle)</option><option value=\"sine\">Pure (sine)</option><optgroup label=\"illi voices\"><option value=\"em-octave\">Octave organ</option><option value=\"em-hollow\">Hollow sun</option><option value=\"em-dark\">Dark tape</option></optgroup></select></label>\n        <label>Glide<input data-k=\"pad.glide\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label class=\"chk\"><input data-k=\"pad.sev\" type=\"checkbox\"> 7th chords</label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"spec\">\n      <div class=\"modhead\"><label><input data-k=\"spec.on\" type=\"checkbox\"> Spectral scanner</label><span class=\"sub\">the scan line played as a spectrum</span></div>\n      <div class=\"fxgrid\">\n        <label>Tuning<select data-k=\"spec.tuning\"><option value=\"scale\">In key</option><option value=\"harm\">Harmonics</option><option value=\"free\">Free (glassy)</option></select></label>\n        <label>Partials<input data-k=\"spec.n\" type=\"range\" min=\"8\" max=\"48\" step=\"1\"></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"drum\">\n      <div class=\"modhead\"><label><input data-k=\"drum.on\" type=\"checkbox\"> Drums</label><span class=\"sub\">texture and movement \u2192 hits</span></div>\n      <div class=\"fxgrid\">\n        <label class=\"chk\"><input data-k=\"drum.anchor\" type=\"checkbox\"> Steady backbeat</label>\n        <label class=\"chk\"><input data-k=\"drum.motion\" type=\"checkbox\"> Movement hits</label>\n        <label>Tune<input data-k=\"drum.tune\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label>Kit<select data-k=\"drum.kit\"><option value=\"analog\">Analog</option><option value=\"tight\">Tight</option><option value=\"boom\">Boom</option><optgroup label=\"illi kits\"><option value=\"em-sub\">Sub boom</option><option value=\"em-dust\">Beatfreaq dust</option></optgroup></select></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div id=\"smpMount\"></div>\n    <div class=\"sec mod\" data-mod=\"noise\">\n      <div class=\"modhead\"><label><input data-k=\"noise.on\" type=\"checkbox\"> Texture</label><span class=\"sub\">filtered noise from detail</span></div>\n      <div class=\"maps\"></div>\n    </div>\n\n    <h2>4 \u00b7 Effects</h2>\n    <div class=\"sec mod\" data-mod=\"fx\">\n      <div class=\"fxgrid\">\n        <label>Delay time<select data-k=\"fx.dtime\"><option value=\"0.5\">1/8</option><option value=\"0.75\">3/16 (dotted)</option><option value=\"1\">1/4</option><option value=\"1.5\">3/8 (dotted)</option><option value=\"2\">1/2</option></select></label>\n        <label>Master volume<input data-k=\"master\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n\n    <h2>5 \u00b7 MIDI</h2>\n    <div class=\"sec\">\n      \n      <div class=\"row\"><button id=\"as-midiBtn\">Enable MIDI out</button><select id=\"as-midiOut\" style=\"flex:1;min-width:0;display:none\"></select></div>\n      <div id=\"as-midiInfo\" class=\"small\">Sends the score to your DAW or hardware: notes on ch 1, pad chords on ch 2, drums on ch 10.</div>\n    </div>\n\n    <h2>Help</h2>\n    <details class=\"help\"><summary>How it works &amp; shortcuts</summary>\n      <p>In this app the synth's \"picture\" is normally the visuals output itself (see the Loop tab), so what you hear changes what you see, which changes what you hear. You can also load an image or video, or turn on the webcam, and mix it in. A scan line sweeps across the picture in time with the tempo, like a playhead over a graphic score.</p>\n      <p><b>Image score</b>: each step of the scan, the brightest spots in that slice of the picture become notes. Higher in the frame is higher in pitch, and everything is kept in your key and scale. <b>Pad</b> holds chords that change each bar, picked from the picture's colour (or where the light sits). <b>Spectral scanner</b> plays the whole scan line at once as a spectrum, the way early optical synths read drawn sound. <b>Drums</b> come from texture along the scan line (bottom of the frame \u2192 kick, middle \u2192 snare, top \u2192 hats) and from movement: wave at the webcam to play hits. <b>Texture</b> is filtered noise that follows the detail in the picture.</p>\n      <p><b>illi voices</b>: the Sound menus also hold leads, pads and drum kits modelled on illi's own tracks: dark, warm and bass-heavy, with soft attacks, gliding leads, sub kicks and dusty sampler drums. Try the illi scenes.</p>\n      <p>Each mapping picks one picture feature: <b>brightness</b>, <b>darkness</b>, <b>contrast</b>, <b>colour</b> (saturation), <b>hue</b>, <b>red / green / blue</b>, <b>detail</b> (edges), <b>motion</b>, where the light is (<b>light X / Y</b>), where the movement is (<b>motion X / Y</b>), the brightness under the <b>scan line</b>, or a slow LFO. <i>Base</i> is the resting value, <i>amount</i> is how far the picture pushes it (left of centre pushes the other way).</p>\n      <p><b>Sampler</b>: one Sampler for sound and video sits below the voices (up to six slots). Load or record a clip and it is cut at its hits; <i>Played by</i> picks the music or the synth's picture: <i>Motion pads</i> fire a slice when something moves in that square of the grid, <i>Scan line</i> plays the slice picked by the brightest spot as the line sweeps, <i>Movement hits</i> fire on sudden movement (left to right picks the slice), <i>In order</i> plays them on the beat and movement makes it stutter. Snap to the beat keeps it in time. Clips are not saved with scenes: load them again next time. MIDI: slot 1 sends on channel 11 from note 36, slot 2 on 12, and so on.</p>\n      <p><b>Presets</b> (top of this tab) load a sound only; the picture stays. <b>Scenes</b> (Perform, top of the panel) store the sound, the visuals and the loop together, kept in this browser; Export saves them to a file you can back up or Import elsewhere.</p>\n      <p><b>Keys</b>: Space start/stop the sound (play/pause the track in the video and mixing views) \u00b7 1\u20139 scenes \u00b7 R randomize \u00b7 S save scene \u00b7 T tap tempo \u00b7 N / O cut main / overlay \u00b7 hold B flash \u00b7 C webcam (synth's picture) \u00b7 V record video \u00b7 W record WAV \u00b7 L loop track \u00b7 F fullscreen \u00b7 H hide panel</p>\n      <p>Everything runs on your computer; files and the camera never leave it.</p>\n    </details>\n      ";
+EM.SOUND_TAB_HTML="\n        <div class=\"row\"><button id=\"as-startBtn\" class=\"primary\" title=\"Space\">\u25b6 Start sound</button><select id=\"as-preset\" aria-label=\"Sound preset\"></select><button id=\"as-randBtn\" title=\"Randomize the sound\">\ud83c\udfb2 Random sound</button><span id=\"as-status2\" class=\"small\"></span><span id=\"as-clock\" class=\"small\" style=\"margin-left:auto\"></span></div>\n\n    <h2>1 \u00b7 The synth's own picture</h2>\n    <div class=\"sec\">\n      <div class=\"small\">The synth reads the finished visuals (Loop tab). Turn <i>Synth looks at</i> towards \"own picture\" to mix in this one too: an image, a video, your webcam or a demo. Add it to the visuals with \"Synth picture\" in the pool.</div>\n      <div class=\"row\">\n        <label class=\"btn primary\">Load image / video<input id=\"as-mediaFile\" type=\"file\" accept=\"image/*,video/*\"></label>\n        <button id=\"as-camBtn\" title=\"C\">Webcam</button>\n      </div>\n      <div class=\"row\"><select id=\"as-demoSel\" style=\"flex:1;min-width:0\"></select></div>\n      <div id=\"as-srcName\"></div>\n      <div class=\"row\" id=\"as-vidRow\" style=\"display:none\"><button id=\"as-vidPlay\">\u23f8 Pause video</button>\n        <label class=\"small\">Speed <select id=\"as-vidRate\"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></label></div>\n      <canvas id=\"as-meters\" width=\"600\" height=\"236\"></canvas>\n      <div class=\"row\"><label class=\"small\" style=\"flex:1\">Response (fast \u2194 smooth)<input data-k=\"response\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label class=\"small\"><input data-k=\"ovl\" type=\"checkbox\"> Show score</label></div>\n    </div>\n\n    <h2>2 \u00b7 Music</h2>\n    <div class=\"sec\">\n      <div class=\"row\"><label class=\"small\">Key <select data-k=\"key\" id=\"as-keySel\"></select></label>\n        <label class=\"small\">Scale <select data-k=\"scale\" id=\"as-scaleSel\"></select></label></div>\n      <div class=\"row\"><label class=\"small\"><input data-k=\"autoKey\" type=\"checkbox\"> Key follows colour</label>\n        <label class=\"small\">Octave <select data-k=\"octave\"><option value=\"-2\">-2</option><option value=\"-1\">-1</option><option value=\"0\">0</option><option value=\"1\">+1</option><option value=\"2\">+2</option></select></label></div>\n      <div class=\"row\"><label class=\"small\">Tempo <input data-k=\"bpm\" type=\"number\" min=\"30\" max=\"240\" step=\"1\"></label><button id=\"as-tapBtn\" title=\"T\">Tap</button>\n        <label class=\"small\" style=\"flex:1\">Swing<input data-k=\"swing\" type=\"range\" min=\"0\" max=\"0.6\" step=\"0.01\"></label></div>\n      <div class=\"row\"><label class=\"small\">Steps <select data-k=\"steps\"><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option></select></label>\n        <label class=\"small\">Scan <select data-k=\"scan\"><option value=\"lr\">Left \u2192 right</option><option value=\"rl\">Right \u2192 left</option><option value=\"pp\">Ping-pong</option><option value=\"tb\">Top \u2192 bottom</option></select></label></div>\n      <div class=\"row\"><label class=\"small\">Chords from <select data-k=\"chordFrom\"><option value=\"hue\">Colour (hue)</option><option value=\"cy\">Where the light is</option><option value=\"bright\">Brightness</option><option value=\"cycle\">Cycle i\u2013VI\u2013iv\u2013v</option><option value=\"emcycle\">Cycle i\u2013VII\u2013III\u2013VI (illi)</option></select></label></div>\n    </div>\n\n    <h2>3 \u00b7 Voices</h2>\n    <div class=\"sec mod\" data-mod=\"arp\">\n      <div class=\"modhead\"><label><input data-k=\"arp.on\" type=\"checkbox\"> Image score</label><span class=\"sub\">bright spots on the scan line \u2192 notes</span></div>\n      <div class=\"fxgrid\">\n        <label>Sound<select data-k=\"arp.wave\"><option value=\"triangle\">Soft (triangle)</option><option value=\"square\">Hollow (square)</option><option value=\"sawtooth\">Bright (saw)</option><option value=\"sine\">Pure (sine)</option><option value=\"fm\">Bell (FM)</option><option value=\"pluck\">Pluck</option><optgroup label=\"illi voices\"><option value=\"em-beep\">Beep bloop</option><option value=\"em-buzz\">Buzz loop</option><option value=\"em-glide\">Glide lead</option></optgroup></select></label>\n        <label>Notes at once<input data-k=\"arp.poly\" type=\"range\" min=\"1\" max=\"6\" step=\"1\"></label>\n        <label>Pitch rows<input data-k=\"arp.rows\" type=\"range\" min=\"6\" max=\"24\" step=\"1\"></label>\n        <label>Register<select data-k=\"arp.oct\"><option value=\"-1\">Low</option><option value=\"0\">Mid</option><option value=\"1\">High</option></select></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"pad\">\n      <div class=\"modhead\"><label><input data-k=\"pad.on\" type=\"checkbox\"> Pad</label><span class=\"sub\">chords that follow the picture</span></div>\n      <div class=\"fxgrid\">\n        <label>Sound<select data-k=\"pad.wave\"><option value=\"sawtooth\">Warm (saw)</option><option value=\"square\">Reed (square)</option><option value=\"triangle\">Soft (triangle)</option><option value=\"sine\">Pure (sine)</option><optgroup label=\"illi voices\"><option value=\"em-octave\">Octave organ</option><option value=\"em-hollow\">Hollow sun</option><option value=\"em-dark\">Dark tape</option></optgroup></select></label>\n        <label>Glide<input data-k=\"pad.glide\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label class=\"chk\"><input data-k=\"pad.sev\" type=\"checkbox\"> 7th chords</label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"spec\">\n      <div class=\"modhead\"><label><input data-k=\"spec.on\" type=\"checkbox\"> Spectral scanner</label><span class=\"sub\">the scan line played as a spectrum</span></div>\n      <div class=\"fxgrid\">\n        <label>Tuning<select data-k=\"spec.tuning\"><option value=\"scale\">In key</option><option value=\"harm\">Harmonics</option><option value=\"free\">Free (glassy)</option></select></label>\n        <label>Partials<input data-k=\"spec.n\" type=\"range\" min=\"8\" max=\"48\" step=\"1\"></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div class=\"sec mod\" data-mod=\"drum\">\n      <div class=\"modhead\"><label><input data-k=\"drum.on\" type=\"checkbox\"> Drums</label><span class=\"sub\">texture and movement \u2192 hits</span></div>\n      <div class=\"fxgrid\">\n        <label class=\"chk\"><input data-k=\"drum.anchor\" type=\"checkbox\"> Steady backbeat</label>\n        <label class=\"chk\"><input data-k=\"drum.motion\" type=\"checkbox\"> Movement hits</label>\n        <label>Tune<input data-k=\"drum.tune\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n        <label>Kit<select data-k=\"drum.kit\"><option value=\"analog\">Analog</option><option value=\"tight\">Tight</option><option value=\"boom\">Boom</option><optgroup label=\"illi kits\"><option value=\"em-sub\">Sub boom</option><option value=\"em-dust\">Beatfreaq dust</option></optgroup></select></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n    <div id=\"smpMount\"></div>\n    <div class=\"sec mod\" data-mod=\"noise\">\n      <div class=\"modhead\"><label><input data-k=\"noise.on\" type=\"checkbox\"> Texture</label><span class=\"sub\">filtered noise from detail</span></div>\n      <div class=\"maps\"></div>\n    </div>\n\n    <h2>4 \u00b7 Effects</h2>\n    <div class=\"sec mod\" data-mod=\"fx\">\n      <div class=\"fxgrid\">\n        <label>Delay time<select data-k=\"fx.dtime\"><option value=\"0.5\">1/8</option><option value=\"0.75\">3/16 (dotted)</option><option value=\"1\">1/4</option><option value=\"1.5\">3/8 (dotted)</option><option value=\"2\">1/2</option></select></label>\n        <label>Master volume<input data-k=\"master\" type=\"range\" min=\"0\" max=\"1\" step=\"0.01\"></label>\n      </div>\n      <div class=\"maps\"></div>\n    </div>\n\n    <h2>5 \u00b7 MIDI</h2>\n    <div class=\"sec\">\n      \n      <div class=\"row\"><button id=\"as-midiBtn\">Enable MIDI out</button><select id=\"as-midiOut\" style=\"flex:1;min-width:0;display:none\"></select></div>\n      <div id=\"as-midiInfo\" class=\"small\">Sends the score to your DAW or hardware: notes on ch 1, pad chords on ch 2, drums on ch 10.</div>\n    </div>\n\n    <h2>Help</h2>\n    <details class=\"help\"><summary>How it works &amp; shortcuts</summary>\n      <p>In this app the synth's \"picture\" is normally the visuals output itself (see the Loop tab), so what you hear changes what you see, which changes what you hear. You can also load an image or video, or turn on the webcam, and mix it in. A scan line sweeps across the picture in time with the tempo, like a playhead over a graphic score.</p>\n      <p><b>Image score</b>: each step of the scan, the brightest spots in that slice of the picture become notes. Higher in the frame is higher in pitch, and everything is kept in your key and scale. <b>Pad</b> holds chords that change each bar, picked from the picture's colour (or where the light sits). <b>Spectral scanner</b> plays the whole scan line at once as a spectrum, the way early optical synths read drawn sound. <b>Drums</b> come from texture along the scan line (bottom of the frame \u2192 kick, middle \u2192 snare, top \u2192 hats) and from movement: wave at the webcam to play hits. <b>Texture</b> is filtered noise that follows the detail in the picture.</p>\n      <p><b>illi voices</b>: the Sound menus also hold leads, pads and drum kits modelled on illi's own tracks: dark, warm and bass-heavy, with soft attacks, gliding leads, sub kicks and dusty sampler drums. Try the illi scenes.</p>\n      <p>Each mapping picks one picture feature: <b>brightness</b>, <b>darkness</b>, <b>contrast</b>, <b>colour</b> (saturation), <b>hue</b>, <b>red / green / blue</b>, <b>detail</b> (edges), <b>motion</b>, where the light is (<b>light X / Y</b>), where the movement is (<b>motion X / Y</b>), the brightness under the <b>scan line</b>, or a slow LFO. It can also follow a <b>sound</b> feature (level, bass, beat, the synth's own notes and drums) or one of the eight <b>modulators</b> on the Mod tab. <i>Base</i> is the resting value, <i>amount</i> is how far the picture pushes it (left of centre pushes the other way).</p>\n      <p><b>Sampler</b>: one Sampler for sound and video sits below the voices (up to six slots). Load or record a clip and it is cut at its hits; <i>Played by</i> picks the music or the synth's picture: <i>Motion pads</i> fire a slice when something moves in that square of the grid, <i>Scan line</i> plays the slice picked by the brightest spot as the line sweeps, <i>Movement hits</i> fire on sudden movement (left to right picks the slice), <i>In order</i> plays them on the beat and movement makes it stutter. Snap to the beat keeps it in time. Clips are not saved with scenes: load them again next time. MIDI: slot 1 sends on channel 11 from note 36, slot 2 on 12, and so on.</p>\n      <p><b>Presets</b> (top of this tab) load a sound only; the picture stays. <b>Scenes</b> (Perform, top of the panel) store the sound, the visuals and the loop together, kept in this browser; Export saves them to a file you can back up or Import elsewhere.</p>\n      <p><b>Keys</b>: Space start/stop the sound (play/pause the track in the video and mixing views) \u00b7 1\u20139 scenes \u00b7 R randomize \u00b7 S save scene \u00b7 T tap tempo \u00b7 N / O cut main / overlay \u00b7 hold B flash \u00b7 C webcam (synth's picture) \u00b7 V record video \u00b7 W record WAV \u00b7 L loop track \u00b7 F fullscreen \u00b7 H hide panel</p>\n      <p>Everything runs on your computer; files and the camera never leave it.</p>\n    </details>\n      ";
 EM.app.boot();
 </script>
 </body></html>
