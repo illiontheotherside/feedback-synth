@@ -358,6 +358,8 @@ body.rack-flipped{overflow:hidden}
 .keybed .kb span{position:absolute;bottom:4px;left:0;right:0;text-align:center;font:600 10px var(--mono,monospace);color:#5a5244}
 .kboct{font:600 12px var(--mono,monospace);min-width:2.4em;text-align:center;display:inline-block}
 @media (max-width:700px){.keybed{height:100px}}
+
+.fxcurve{display:block;width:100%;height:80px;margin:6px 0;border-radius:3px;box-shadow:inset 0 0 0 1px #0006}
 </style></head>
 <body>
 <script>
@@ -739,7 +741,7 @@ EM.audio = (function(){
     return Promise.race([Promise.all(p), new Promise(r=>setTimeout(r,2000))]); }
   /* masterTail(in,out): a processor between the master fader and the safety limiter (Character & master) */
   function masterTail(a,b){ const n=master.n; try{ n.gate.disconnect(n.lim); }catch(e){} n.gate.connect(a); b.connect(n.lim); }
-  function masterInsert(a,b){ const n=master.n; try{ n.in.disconnect(n.eq[0]); }catch(e){} n.in.connect(a); b.connect(n.eq[0]); }
+  function masterInsert(a,b){ const n=master.n, t=n.tail||n.in; try{ t.disconnect(n.eq[0]); }catch(e){} t.connect(a); b.connect(n.eq[0]); n.tail=b; }   // inserts chain up in the order they arrive
   /* stereo(): the last 1024 samples of the whole mix, left and right (live, or the render's mix while rendering) for the XY scope */
   const stL=new Float32Array(1024), stR=new Float32Array(1024); let stFor=null, stA=null, stB=null;
   function stereo(){ if (!capSum) return null;
@@ -5386,9 +5388,9 @@ EM.fe = (function(){
   S.define('fe.withLoop',false,{label:'Starts with the loop'});
   S.define('fe.skip',[],{label:'Leave alone'});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -5396,7 +5398,7 @@ EM.fe = (function(){
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
 
   /* what can be switched on and off: [path(#key), label] */
-  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],
+  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],['dist.on','Drive matrix'],['move.on','Movement'],
     ['spec.on','Spectral'],['spec.freeze','Spectral freeze'],['space.flt.on','Spread filter'],['space.echo.on','Tape echo'],['space.tex.on','Texturizer']];
     for (let i=1;i<=4;i++) L.push(['seq.s'+i+'.on','Sequencer '+i]);
     for (let i=1;i<=6;i++) L.push(['smp.s'+i+'#mute','Sampler '+i+' mute']);
@@ -5443,7 +5445,7 @@ EM.fe = (function(){
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
-  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
+  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','dist.on':'random-dist','move.on':'random-move','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
     const opts=on.map(k=>dice[k]).filter(Boolean).concat(['cut-main','cut-ovl']).filter(k=>!skipped({t:'press',k})); if (opts.length) press(opts[Math.floor(rnd()*opts.length)]); }
   function tick(now){
     if (!playing) return; if (EM.audio.isOffline && !(EM.offline&&EM.offline.on)) return;   // between the render's setup and its first frame
@@ -5482,7 +5484,7 @@ EM.fe = (function(){
     S.set('fe.steps',a.concat(steps().slice(n()))); }
   /* Compose: a whole piece shaped like a set: intro, build, peak, break, build again, finale, outro */
   function compose(){
-    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
+    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['dist.on','random-dist'],['move.on','random-move'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
         ...[1,2,3,4].map(i=>['seq.s'+i+'.on','random-cart-'+i])].filter(([k])=>S.meta(k.split('#')[0]));
     const VIS=[['vis.warp#on','random-warp'],['vis.col#on','random-colour'],['vis.key#on','random-key'],['vis.fs#on','random-fs'],['vis.fx.vfb#on','random-modules']].filter(([k])=>S.meta(k.split('#')[0]));
     const sh=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(x=>x[1]), snd=sh(SND), vis=sh(VIS);
@@ -6609,7 +6611,7 @@ EM.synthLoop = (function(){
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
   const S2=k=>EM.state.get(k);
-  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.fx && (EM.state.get('dist.on')||EM.state.get('move.on')||Math.random()<.25)) EM.fx.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -8156,6 +8158,103 @@ EM.vocoder = (function(){
   return { CAR, MOD, randomize, ensure, params, get node(){ return node; }, get strip(){ return strip; } };
 })();
 
+/* ---- audio/fx.js ---- */
+/* Electric Mountain · audio/fx.js — Drive & movement, on the master bus (after Space & echoes when both are on).
+   Drive matrix: the sound is split into low, mid and high bands; each band gets its own kind of drive
+     (tube, fold, crush, rectify, fuzz) and amount, then they're summed through a tone control.
+   Movement: chorus, unison, flanger, phaser, rotary speaker or tremolo, free or locked to the tempo.
+   Order: drive then movement, or movement then drive. One worklet 'em-fx'. */
+EM.fx = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define(p,v,m);
+  const KINDS={off:'Clean',tube:'Tube',fold:'Fold',crush:'Crush',rect:'Rectify',fuzz:'Fuzz'};
+  const MODES={chorus:'Chorus',unison:'Unison',flanger:'Flanger',phaser:'Phaser',rotary:'Rotary speaker',tremolo:'Tremolo'};
+  const SYNC={'0':'Free (Rate)','.25':'1/16','.5':'1/8','1':'1 beat','2':'2 beats','4':'1 bar','8':'2 bars','16':'4 bars'};
+  D('dist.on',false,{label:'Drive on'});
+  for (const [b,l,k,d] of [['lo','Low','tube',.3],['mid','Mid','fold',.25],['hi','High','crush',.15]]){ D('dist.'+b,k,{label:l+' band',options:KINDS}); D('dist.d'+b,d,{min:0,max:1,step:.01,label:l+' drive'}); }
+  D('dist.xlo',200,{min:60,max:800,step:1,label:'Low / mid split (Hz)'}); D('dist.xhi',2500,{min:900,max:9000,step:10,label:'Mid / high split (Hz)'});
+  D('dist.tone',.7,{min:0,max:1,step:.01,label:'Tone'}); D('dist.mix',.6,{min:0,max:1,step:.01,label:'Wet / dry'}); D('dist.out',.8,{min:0,max:1.5,step:.01,label:'Output'});
+  D('move.on',false,{label:'Movement on'}); D('move.mode','chorus',{label:'Kind',options:MODES}); D('move.sync','0',{label:'Lock to tempo',options:SYNC});
+  D('move.rate',.4,{min:.02,max:10,step:.01,label:'Rate (Hz)'}); D('move.depth',.5,{min:0,max:1,step:.01,label:'Depth'});
+  D('move.fb',.3,{min:0,max:.95,step:.01,label:'Feedback'}); D('move.width',.7,{min:0,max:1,step:.01,label:'Stereo width'}); D('move.mix',.5,{min:0,max:1,step:.01,label:'Wet / dry'});
+  D('fx.order','dm',{label:'Order',options:{dm:'Drive, then movement',md:'Movement, then drive'}});
+
+  const SRC=`
+  const LP=(s,x,c)=>s+(x-s)*c;
+  class EmFx extends AudioWorkletProcessor{
+    constructor(){ super(); this.sr=sampleRate; this.p={}; this.st=[0,1].map(()=>({a1:0,a2:0,b1:0,b2:0,t:0,dc:0,dcx:0,h:[{hold:0,hc:0},{hold:0,hc:0},{hold:0,hc:0}]}));
+      this.buf=[new Float32Array(8192),new Float32Array(8192)]; this.w=0; this.ph=0; this.ap=[0,1].map(()=>new Float32Array(12)); this.apl=[0,0]; this.fbv=[0,0];
+      this.port.onmessage=e=>{ const d=e.data; if (d.p) Object.assign(this.p,d.p); if (d.ack) this.port.postMessage({ack:d.ack}); }; }
+    shape(k,x,d,st){ const g=1+d*d*40;
+      switch(k){ case 'tube': return (Math.tanh(g*x+.25)-Math.tanh(.25))/Math.sqrt(g)*1.6;
+        case 'fold': return Math.sin(x*(1+d*9)*1.5707)/(1+d*.4);
+        case 'crush': { const bits=Math.max(2,16-d*13), q=Math.pow(2,bits-1); const n=1+Math.floor(d*d*24); if (st.hc++%n===0) st.hold=Math.round(x*(1+d*2)*q)/q; return Math.max(-1,Math.min(1,st.hold)); }
+        case 'rect': { const y=g*x; return (Math.tanh(y)*.5+Math.tanh(Math.abs(y))*.5)/Math.sqrt(g)*1.5; }
+        case 'fuzz': { const y=g*x*2; return Math.max(-1,Math.min(1,y))*.7; }
+        default: return x; } }
+    read(c,d){ let r=this.w-d; while (r<0) r+=8192; const i=r|0, f=r-i, b=this.buf[c]; return b[i]+(b[(i+1)&8191]-b[i])*f; }
+    process(ins,outs){ const I=ins[0], O=outs[0]; if (!I||!I.length){ for (const o of O) o.fill(0); return true; }
+      const p=this.p, sr=this.sr, N=O[0].length, inL=I[0], inR=I[1]||I[0];
+      const dOn=p.don, mOn=p.mon, md=p.order==='md';
+      const cl=1-Math.exp(-6.2832*(p.xlo||200)/sr), ch=1-Math.exp(-6.2832*(p.xhi||2500)/sr), ct=1-Math.exp(-6.2832*(800+p.tone*p.tone*18000)/sr);
+      const rate=p.rate||.4, inc=rate/sr, dep=p.depth||0, fb=p.fb||0, wid=p.width||0, mode=p.mode||'chorus', mmix=p.mmix||0, dmix=p.dmix||0, dout=p.dout||1;
+      for (let i=0;i<N;i++){
+        const x=[inL[i], inR[i]];
+        const drive=c=>{ const s=this.st[c], v=x[c]; s.a1=LP(s.a1,v,cl); s.a2=LP(s.a2,s.a1,cl); const lo=s.a2, rest=v-lo; s.b1=LP(s.b1,rest,ch); s.b2=LP(s.b2,s.b1,ch); const mid=s.b2, hi=rest-mid;
+          let y=this.shape(p.klo,lo,p.dlo,s.h[0])+this.shape(p.kmid,mid,p.dmid,s.h[1])+this.shape(p.khi,hi,p.dhi,s.h[2]);
+          s.t=LP(s.t,y,ct); y=s.t; const o=y-s.dcx+.995*s.dc; s.dcx=y; s.dc=o; x[c]=v*(1-dmix)+o*dmix*dout; };
+        const move=()=>{ this.ph+=inc; if (this.ph>=1) this.ph-=1; const ph=this.ph;
+          const tri=q=>{ q-=Math.floor(q); return q<.5?q*4-1:3-q*4; }, sn=q=>Math.sin(6.2832*q);
+          for (let c=0;c<2;c++) this.buf[c][this.w]=x[c]+this.fbv[c]*fb;
+          const y=[0,0];
+          if (mode==='chorus'||mode==='unison'){ const n=mode==='unison'?5:3, base=mode==='unison'?.012:.018, sw=mode==='unison'?.004:.007;
+            for (let c=0;c<2;c++){ let s=0; for (let k=0;k<n;k++){ const q=ph*(1+k*.13)+k/n+(c?wid*.25:0); s+=this.read(c,(base+sw*dep*(.5+.5*sn(q)))*sr); } y[c]=s/n*1.4; } }
+          else if (mode==='flanger'){ for (let c=0;c<2;c++){ const q=ph+(c?wid*.25:0); y[c]=this.read(c,(.0003+.0055*dep*(.5+.5*tri(q)))*sr); } }
+          else if (mode==='phaser'){ for (let c=0;c<2;c++){ const q=ph+(c?wid*.25:0), f=200*Math.pow(20,dep*(.5+.5*sn(q))), t=Math.tan(Math.PI*Math.min(f,sr*.45)/sr), a=(t-1)/(t+1);
+              let s=x[c]+this.apl[c]*fb*.9; const A=this.ap[c]; for (let k=0;k<6;k++){ const o=a*s+A[k]; A[k]=s-a*o; s=o; } this.apl[c]=s; y[c]=s; } }
+          else if (mode==='rotary'){ for (let c=0;c<2;c++){ const q=ph+(c?.5*wid+.0:0), m=sn(q); y[c]=this.read(c,(.0012+.0009*dep*m)*sr)*(1-.45*dep*(.5+.5*sn(q+.25))); } }
+          else { for (let c=0;c<2;c++){ const q=ph+(c?wid*.5:0); y[c]=x[c]*(1-dep*(.5+.5*sn(q))); } }
+          if (mode!=='phaser'&&mode!=='tremolo') for (let c=0;c<2;c++) this.fbv[c]=mode==='flanger'?y[c]:y[c]*.5; else this.fbv[0]=this.fbv[1]=0;
+          this.w=(this.w+1)&8191;
+          for (let c=0;c<2;c++) x[c]=mode==='tremolo'?y[c]*mmix+x[c]*(1-mmix):x[c]*(1-mmix*.5)+y[c]*mmix; };
+        if (md){ if (mOn) move(); if (dOn){ drive(0); drive(1); } } else { if (dOn){ drive(0); drive(1); } if (mOn) move(); }
+        O[0][i]=x[0]; if (O[1]) O[1][i]=x[1]; }
+      return true; }
+  }
+  registerProcessor('em-fx', EmFx);`;
+
+  let node=null, ready=null, sent='';
+  const any=()=>S.get('dist.on')||S.get('move.on');
+  function ensure(){
+    if (ready) return ready;
+    ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
+      const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
+      node=new AudioWorkletNode(ctx,'em-fx',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});
+      node.port.onmessage=e=>{ if (e.data&&e.data.ack) EM.audio.ack(e.data.ack); }; A.masterInsert(node,node); sent=''; return node; })();
+    return ready;
+  }
+  function params(){ const g=k=>S.get(k), sy=+g('move.sync'), bs=(EM.clock?EM.clock.beatMs():500)/1000;
+    return {don:g('dist.on')?1:0, klo:g('dist.lo'), kmid:g('dist.mid'), khi:g('dist.hi'), dlo:g('dist.dlo'), dmid:g('dist.dmid'), dhi:g('dist.dhi'), xlo:g('dist.xlo'), xhi:g('dist.xhi'),
+      tone:g('dist.tone'), dmix:g('dist.mix'), dout:g('dist.out'), mon:g('move.on')?1:0, mode:g('move.mode'), rate:sy?1/(sy*bs):g('move.rate'), depth:g('move.depth'), fb:g('move.fb'), width:g('move.width'), mmix:g('move.mix'), order:g('fx.order')}; }
+  function step(){ if (!node) return; const p=params(), js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); } }
+  EM.loop.add('fx', step, {phase:30});
+  for (const k of ['dist.on','move.on']) S.on(k, v=>{ if (v) ensure(); });
+  setTimeout(()=>{ if (any()) ensure(); }, 0);
+  let offSave=null;
+  EM.audio.offlineHook({ async enter(){ offSave={node,ready}; node=ready=null; sent=''; if (any()) await ensure(); },
+    exit(){ if (!offSave) return; ({node,ready}=offSave); offSave=null; sent=''; } });
+
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  function randDist(){ const K=Object.keys(KINDS); for (const b of ['lo','mid','hi']){ S.set('dist.'+b, Math.random()<.15?'off':pick(K.slice(1))); S.set('dist.d'+b, R(.05,.85)); }
+    S.set('dist.xlo',Math.round(R(90,500))); S.set('dist.xhi',Math.round(R(1200,6000))); S.set('dist.tone',R(.35,.95)); S.set('dist.mix',R(.3,.9)); S.set('dist.out',R(.6,1)); S.set('dist.on',true); }
+  function randMove(){ const m=pick(Object.keys(MODES)); S.set('move.mode',m); S.set('move.sync',Math.random()<.4?pick(['.5','1','2','4','8']):'0');
+    S.set('move.rate',m==='rotary'?R(.7,7):m==='tremolo'?R(1,8):R(.05,1.5)); S.set('move.depth',R(.25,.9)); S.set('move.fb',m==='flanger'||m==='phaser'?R(.2,.85):R(0,.4));
+    S.set('move.width',R(.3,1)); S.set('move.mix',R(.3,.8)); S.set('move.on',true);
+    if (EM.mod&&Math.random()<.35){ const L=Object.assign({},S.raw('mod.links')); L['move.depth']={src:pick(['m1','m2','m3','level','motion']),amt:R(.15,.35),min:0,max:1,step:.01}; S.set('mod.links',L); } }
+  function randomize(){ if (Math.random()<.75) randDist(); else S.set('dist.on',false); if (Math.random()<.75||!S.get('dist.on')) randMove(); else S.set('move.on',false); S.set('fx.order',Math.random()<.7?'dm':'md'); }
+  return { ensure, randomize, randDist, randMove, KINDS, MODES, params };
+})();
+
 /* ---- ui/visuals.js ---- */
 /* Electric Mountain next · ui/visuals.js — the Visuals tab */
 EM.uiVisuals = function(root){
@@ -8663,6 +8762,40 @@ EM.uiPhys = (function(){
     after.after(ph); ph.after(kk); return kk;
   }
   return { build, NAMES };
+})();
+
+/* ---- ui/fx.js ---- */
+/* Electric Mountain · ui/fx.js — Drive & movement panel (Sound tab, after Space & echoes): the band matrix with a
+   picture of each band's curve, and the movement unit. */
+EM.uiFx = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, F=EM.fx;
+  let cv=null, cx=null, last='';
+  function shape(k,x,d){ const g=1+d*d*40;
+    switch(k){ case 'tube': return (Math.tanh(g*x+.25)-Math.tanh(.25))/Math.sqrt(g)*1.6; case 'fold': return Math.sin(x*(1+d*9)*1.5707)/(1+d*.4);
+      case 'crush': { const q=Math.pow(2,Math.max(2,16-d*13)-1); return Math.max(-1,Math.min(1,Math.round(x*(1+d*2)*q)/q)); }
+      case 'rect': { const y=g*x; return (Math.tanh(y)*.5+Math.tanh(Math.abs(y))*.5)/Math.sqrt(g)*1.5; } case 'fuzz': return Math.max(-1,Math.min(1,g*x*2))*.7; default: return x; } }
+  function draw(){
+    if (!cv||!cv.isConnected||cv.closest('[hidden]')) return; const g=k=>S.get('dist.'+k), key=['lo','mid','hi','dlo','dmid','dhi','on'].map(g).join();
+    const r=cv.getBoundingClientRect(), dpr=Math.min(2,devicePixelRatio||1), W=Math.max(10,Math.round(r.width*dpr)), H=Math.round(r.height*dpr);
+    if (key===last&&cv.width===W) return; last=key; cv.width=W; cv.height=H;
+    cx.fillStyle='#0b0b0a'; cx.fillRect(0,0,W,H); const cw=W/3;
+    [['lo','#ff7a59'],['mid','#ffd25a'],['hi','#7cf2c8']].forEach(([b,col],j)=>{ const x0=j*cw+6*dpr, w=cw-12*dpr;
+      cx.strokeStyle='#ffffff14'; cx.strokeRect(x0,4*dpr,w,H-8*dpr); cx.strokeStyle=g('on')?col:'#666'; cx.lineWidth=1.6*dpr; cx.beginPath();
+      for (let i=0;i<=60;i++){ const x=i/30-1, y=shape(g(b),x*.9,g('d'+b)); const px=x0+(x+1)/2*w, py=H/2-y*(H/2-8*dpr); i?cx.lineTo(px,py):cx.moveTo(px,py); } cx.stroke();
+      cx.fillStyle='#ffffff88'; cx.font=`${10*dpr}px monospace`; cx.fillText(b.toUpperCase()+' · '+(F.KINDS[g(b)]||''),x0+4*dpr,14*dpr); });
+  }
+  function build(after){
+    cv=h('canvas',{class:'fxcurve','aria-label':'Drive curve of each band'}); cx=cv.getContext('2d');
+    const root=section('Drive & movement',{color:'red',key:'fx',sub:'A three-band drive matrix: low, mid and high each get their own kind of drive. Then chorus, unison, flanger, phaser, rotary speaker or tremolo, free or locked to the tempo. On the whole mix, after Space & echoes.'},
+      row(button('🎲 Randomize',()=>F.randomize(),{learn:'random-fx',title:'New drive and movement, and switches them on'}), select('fx.order')),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'fx-dist'}, h('h3',{},'Drive matrix'), row(toggle('dist.on',{label:'On'}), button('🎲',()=>F.randDist(),{learn:'random-dist',title:'New drive'})), cv,
+          grid(select('dist.lo'), slider('dist.dlo'), select('dist.mid'), slider('dist.dmid'), select('dist.hi'), slider('dist.dhi'), slider('dist.xlo'), slider('dist.xhi'), slider('dist.tone'), slider('dist.mix'), slider('dist.out'))),
+        h('div',{class:'spunit','data-unit':'fx-move'}, h('h3',{},'Movement'), row(toggle('move.on',{label:'On'}), button('🎲',()=>F.randMove(),{learn:'random-move',title:'New movement'})),
+          grid(select('move.mode'), select('move.sync'), slider('move.rate'), slider('move.depth'), slider('move.fb'), slider('move.width'), slider('move.mix')))));
+    after.after(root); EM.loop.add('ui-fx', draw, {phase:90, every:6}); return root;
+  }
+  return { build };
 })();
 
 /* ---- ui/kit.js ---- */
@@ -9455,6 +9588,11 @@ EM.tour = (function(){
       {el:'[data-unit="phys-rain"]',t:'Rain',b:`<p><em>Rain</em> scatters tiny re-strikes over each note, like grains or rain hitting the object: a stochastic cloud.</p>`},
       {el:'[data-unit="phys-play"]',t:'Playing',b:`<p>It plays on any signal with notes in the synth's key. Or set a sequencer's or the arp's <em>Plays</em> to <em>Physical voice</em>, or play it from the Keyboard.</p>`},
       {el:'[data-learn="random-phys"]',t:'Randomize',b:`<p>A new object and way of playing, and switches it on. <em>R</em> on the Sound tab and <em>Shift+R</em> bring it in sometimes too.</p>`}]},
+    fx:{name:'Drive & movement',sub:'Three-band drive matrix, then chorus, phaser, flanger, rotary and more',steps:[
+      {el:'[data-sec="fx"]',t:'Drive & movement',b:`<p>Two units on the whole mix, after Space & echoes. <em>Order</em> swaps which comes first.</p>`},
+      {el:'[data-unit="fx-dist"]',t:'Drive matrix',b:`<p>The sound splits into low, mid and high bands. Each band gets its own drive: <em>Tube</em>, <em>Fold</em>, <em>Crush</em>, <em>Rectify</em> or <em>Fuzz</em>, with its own amount. The picture shows each band's curve. The two splits set where the bands meet.</p>`},
+      {el:'[data-unit="fx-move"]',t:'Movement',b:`<p><em>Chorus</em>, <em>Unison</em>, <em>Flanger</em>, <em>Phaser</em>, <em>Rotary speaker</em> or <em>Tremolo</em>. <em>Lock to tempo</em> ties the rate to the beat; <em>Stereo width</em> spreads the sweep between left and right.</p>`},
+      {el:'[data-learn="random-fx"]',t:'Randomize',b:`<p>New drive and movement, and switches them on. Each unit has its own 🎲 too. <em>R</em> on the Sound tab and <em>Shift+R</em> bring them in sometimes.</p>`}]},
     keys:{name:'Keyboard',sub:'Play any voice from the screen or a MIDI keyboard',steps:[
       {el:'[data-sec="keys"]',t:'Keyboard',b:`<p>Two octaves of keys. Tap or slide across them; lower on a key plays louder. Several fingers play chords.</p>`},
       {el:'[data-path="keys.target"]',t:'What the keys play',b:`<p>The Physical voice, the West coast voice, or the synth lead while the loop plays. Held notes on a bowed string or reed sustain until you let go.</p>`},
@@ -9592,7 +9730,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','phys','keys','spec','voc','space','visuals','key','warp','colour','fstore','mod','combi','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','phys','keys','spec','voc','space','fx','visuals','key','warp','colour','fstore','mod','combi','rack','fe','console','char','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -9723,7 +9861,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); }
@@ -9746,7 +9884,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.rack.build(L.panes.mod); EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
