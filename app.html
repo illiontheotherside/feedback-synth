@@ -255,6 +255,7 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .spunit h3{margin:0 0 2px;font:13px var(--f-title,inherit);letter-spacing:.12em;text-transform:uppercase}
 .spunit .sub{margin:0 0 6px}
 .spunit .grid{grid-template-columns:1fr}
+.wcvscope{display:block;width:100%;height:70px;margin:6px 0;border-radius:3px;box-shadow:inset 0 0 0 1px #0006}
 </style></head>
 <body>
 <script>
@@ -5939,7 +5940,7 @@ EM.synthLoop = (function(){
       av.style.width=(avS*100).toFixed(0)+'%'; va.style.width=(vaS*100).toFixed(0)+'%'; },{phase:90,every:3});
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
-  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -6495,7 +6496,7 @@ EM.cart = (function(){
   const GROOVE=[5,0,4,0, 6,0,4,1, 5,0,5,0, 6,0,8,0];
   const START=[0,2,4,7, 3,5,4,2, 0,7,6,4, 2,4,1,0].map((n,i)=>({n, g:![5,10,14].includes(i), m:+((i%4)/3).toFixed(2), d:GROOVE[i]}));
   const DIRS={fwd:'Forward',back:'Back',pp:'Ping-pong',rnd:'Random'};
-  const TARGETS={own:'Its own voice',drums:'Synth: drums',lead:'Synth: score lead',pad:'Synth: pad chords'};
+  const TARGETS={own:'Its own voice',drums:'Synth: drums',lead:'Synth: score lead',pad:'Synth: pad chords',voice:'West coast voice'};
   const P=(i,p)=>'seq.s'+i+'.'+p;
   for (let i=1;i<=N;i++){ const D=(p,v,m)=>S.define(P(i,p),v,m);
     D('show',i===1,{label:'Show sequencer '+i}); D('on',false,{label:'Sequencer '+i+' on'}); D('steps',START,{label:'Sequencer '+i+' steps'});
@@ -6531,6 +6532,7 @@ EM.cart = (function(){
       const tg=g('target'), X=EM.AS&&EM.AS.seq, dk=+g('dec'), lv=Math.min(1,+g('level')*1.3), tone=Math.max(0,Math.min(1,+g('cut')+(+g('modcut'))*(s.m-.5)));
       if (tg==='lead'&&X){ X.lead(midiOf(s.n), .35+.65*lv, .08+dk*dk*1.6, tone); return; }
       if (tg==='pad'&&X){ X.pad(s.n+(+g('trans')||0)); return; }
+      if (tg==='voice'&&EM.voice){ EM.voice.note(midiOf(s.n), .4+.6*lv*(.6+.4*(+s.m||0)), dk, tone); return; }
       if (tg==='drums'&&X){ const d=s.d??0, v=(.45+.55*lv)*(.55+.45*(+s.m||0)); for (let k=0;k<4;k++) if (d&(1<<k)) X.drum(k, k===2?v*.8:v); return; }
       const v=voice(); if (!v) return; const c=A.ctx, t=c.currentTime+.005;
       if (v.o.type!==g('wave')) v.o.type=g('wave');
@@ -6571,7 +6573,7 @@ EM.cart = (function(){
       set('xsrc',pick(['cx','mx','m1','m3','bright','bass'])); set('ysrc',pick(['cy','my','m2','m4','hue','high']));
       set('wave',pick(['sawtooth','square','triangle','sine'])); set('oct',pick([-1,0,0,1])); set('cut',R(.25,.75)); set('res',R(0,.7));
       set('modcut',R(-.6,.8)); set('dec',R(.1,.6)); set('glide',Math.random()<.6?0:R(.1,.6)); set('prob',Math.random()<.6?1:R(.6,1)); set('level',R(.45,.75)); set('trans',0);
-      if (g('target')==='own'&&Math.random()<.4) set('target',pick(['drums','drums','lead','pad']));
+      if (g('target')==='own'&&Math.random()<.4) set('target',pick(['drums','drums','lead','pad','voice']));
       if (g('target')==='drums'){ set('xclk',pick(['0.25','0.25','0.5'])); if (g('mode')==='address'&&Math.random()<.6) set('mode','raster'); }
       set('show',true); set('on',true);
     }
@@ -6589,7 +6591,129 @@ EM.cart = (function(){
   function remove(i){ S.set(P(i,'on'),false); S.set(P(i,'show'),false); }
   /* Shift+R: sequencers that are on get new patterns; now and then one joins in */
   function randomizeAll(){ let any=false; for (const q of seqs){ if (S.get(P(q.i,'show'))&&S.get(P(q.i,'on'))){ q.randomize(); any=true; } } if (!any&&Math.random()<.35) seqs[0].randomize(); }
-  return { N, seqs, add, remove, randomizeAll, GROOVE, DRUMS, DIVS, TARGETS, clockOpts, START, P };
+  return { N, seqs, add, remove, randomizeAll, GROOVE, DRUMS, DIVS, TARGETS, clockOpts, START, P, SC, key };
+})();
+
+/* ---- synth/voice.js ---- */
+/* Electric Mountain · synth/voice.js — the West coast voice (Sound tab).
+   A four-voice complex oscillator on the audio thread:
+     wave     Complex FM (sine carrier, phase-modulated by a second oscillator at Ratio)
+              or Picture wavetable (one row of what the synth sees becomes the wave; Row scan walks down the picture)
+     ring     the carrier times the modulator
+     fold     a wavefolder (Fold, Symmetry): more harmonics the harder it's pushed
+     strike   a low-pass gate: one vactrol-like envelope opens the filter and the level together, for plucked,
+              woody hits; Resonance makes it ring. Drone holds the gate open instead.
+   Played by any signal (Plays on, with notes picked by another signal in the synth's key) or by a sequencer
+   (its Plays menu: West coast voice). Strip 'wcv' on the console. */
+EM.voice = (function(){
+  const S=EM.state;
+  const D=(p,v,m)=>S.define('wcv.'+p,v,m);
+  const WAVES={fm:'Complex FM',table:'Picture wavetable'}, GATE={both:'Filter + level (LPG)',lp:'Filter only',vca:'Level only'};
+  D('on',false,{label:'West coast voice on'}); D('wave','fm',{label:'Wave',options:WAVES});
+  D('ratio',2,{min:.25,max:8,step:.01,label:'Mod ratio'}); D('whole',true,{label:'Whole-number ratios'});
+  D('index',.35,{min:0,max:1,step:.01,label:'FM index'}); D('ring',0,{min:0,max:1,step:.01,label:'Ring mod'});
+  D('fold',.3,{min:0,max:1,step:.01,label:'Fold'}); D('sym',0,{min:0,max:1,step:.01,label:'Symmetry'});
+  D('row',.5,{min:0,max:1,step:.01,label:'Picture row'}); D('rscan',0,{min:0,max:1,step:.01,label:'Row scan'});
+  D('decay',.35,{min:0,max:1,step:.01,label:'Strike decay'}); D('tone',.6,{min:0,max:1,step:.01,label:'Gate brightness'});
+  D('res',.2,{min:0,max:1,step:.01,label:'Resonance'}); D('gate','both',{label:'Gate',options:GATE});
+  D('drone',false,{label:'Drone'}); D('trig','beat',{label:'Plays on'}); D('pitch','pHue',{label:'Notes from'});
+  D('range',.5,{min:0,max:1,step:.01,label:'Note range'}); D('oct',0,{min:-2,max:2,step:1,label:'Octave'});
+  D('spread',.4,{min:0,max:1,step:.01,label:'Stereo spread'}); D('level',.7,{min:0,max:1.5,step:.01,label:'Level'});
+
+  const SRC=`
+  class EmVoice extends AudioWorkletProcessor{
+    constructor(){ super(); this.sr=sampleRate; this.v=[]; for (let i=0;i<4;i++) this.v.push({f:220,pc:0,pm:0,env:0,a:0,s1:0,s2:0,vel:0,dec:.3,tone:.6,pan:0}); this.k=0;
+      this.T=new Float32Array(257); this.T2=new Float32Array(257); this.tx=1; for (let i=0;i<257;i++){ this.T[i]=this.T2[i]=Math.sin(i/256*6.2832); }
+      this.p={on:0,wave:'fm',ratio:2,index:.35,ring:0,fold:.3,sym:0,res:.2,gate:'both',drone:0,tone:.6,spread:.4,level:.7};
+      this.port.onmessage=e=>{ const d=e.data; if (d.p) this.p=d.p;
+        if (d.table){ this.T2.set(this.T); for (let i=0;i<256;i++) this.T[i]=d.table[i]; this.T[256]=this.T[0]; this.tx=0; }
+        if (d.note){ const v=this.v[this.k]; this.k=(this.k+1)&3; v.f=440*Math.pow(2,(d.note-69)/12); v.vel=d.vel; v.dec=d.dec; v.tone=d.tone; v.a=1; v.pan=(this.k%2?1:-1)*(.3+.7*((this.k>>1)&1)); } };
+    }
+    process(inp,out){ const O=out[0], L=O[0], R=O[1]||O[0], N=L.length, p=this.p, sr=this.sr, T=this.T, T2=this.T2;
+      L.fill(0); R.fill(0); if (!p.on) return true;
+      const idx=p.index*p.index*8, ring=p.ring, fold=1+p.fold*7, sym=p.sym*1.5*p.fold, tab=p.wave==='table', q=1/(.5+p.res*p.res*14), drone=p.drone, gate=p.gate, amp=p.level*.32*(1-.6*p.res)*(drone?.45:1);
+      for (const v of this.v){ if ((!drone||!v.vel) && v.env<1e-4 && !v.a) continue;
+        const dk=Math.exp(-1/(sr*(.03+v.dec*v.dec*2.4))), ratio=p.ratio, ic=v.f/sr, im=v.f*ratio/sr, gl=1-p.spread*Math.max(0,v.pan), gr=1-p.spread*Math.max(0,-v.pan);
+        for (let i=0;i<N;i++){
+          if (drone){ v.env+=(.8*v.tone+.2-v.env)*.0005; } else if (v.a){ v.env+=(v.vel-v.env)*.25; if (v.env>=v.vel*.98) v.a=0; } else v.env*=dk;
+          v.pm+=im; if (v.pm>=1) v.pm-=1; v.pc+=ic; if (v.pc>=1) v.pc-=1;
+          const m=Math.sin(6.2832*v.pm); let x;
+          if (tab){ let ph=v.pc+idx*.04*m; ph-=Math.floor(ph); const fi=ph*256, j=fi|0, fr=fi-j; const a=T[j]+(T[j+1]-T[j])*fr; x=this.tx<1?a*this.tx+(T2[j]+(T2[j+1]-T2[j])*fr)*(1-this.tx):a; }
+          else x=Math.sin(6.2832*v.pc+idx*m);
+          x=x*(1-ring)+x*m*ring;
+          x=Math.sin(1.5708*(x*fold+sym));                                      // wavefolder
+          // vactrol-ish: the filter follows the envelope a little slower and more curved than the level
+          const e=v.env, ec=e*Math.sqrt(e), fc=gate==='vca'?18000:Math.min(sr*.45,60+ec*(400+v.tone*15000)/(drone?1:Math.max(.2,v.vel))), g=Math.tan(Math.PI*fc/sr);
+          const a1=1/(1+g*(g+q)), a2=g*a1, a3=g*a2, v3=x-v.s2, v1=a1*v.s1+a2*v3, v2=v.s2+a2*v.s1+a3*v3; v.s1=2*v1-v.s1; v.s2=2*v2-v.s2;
+          const y=(gate==='lp'?v2*Math.min(1,v.vel+.001)*(drone?1:Math.min(1,e*8)):v2*(gate==='vca'?e:Math.min(1,e*1.3)))*amp;
+          L[i]+=y*gl; R[i]+=y*gr; } }
+      for (let i=0;i<N;i++){ L[i]=Math.tanh(L[i]*1.2)*.85; R[i]=Math.tanh(R[i]*1.2)*.85; }
+      if (this.tx<1) this.tx=Math.min(1,this.tx+N/(sr*.08));
+      return true; }
+  }
+  registerProcessor('em-voice', EmVoice);`;
+
+  let node=null, strip=null, ready=null, sent='', armed=true, lastTab=0, rowPos=0;
+  function ensure(){
+    if (ready) return ready;
+    ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
+      const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
+      node=new AudioWorkletNode(ctx,'em-voice',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+      strip=A.strip('wcv',{label:'West coast'}); node.connect(strip.input); sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
+      return node; })();
+    return ready;
+  }
+  /* one row of the picture (64 px) -> a 256-point wave: brightness, centred, smoothed, normalised */
+  const table=new Float32Array(256);
+  function readRow(){
+    const V=EM.output&&EM.output.view; if (!V||!V.data) return false; const W=V.w, H=V.h, d=V.data;
+    const y=Math.min(H-1,Math.floor(rowPos*H)); const row=new Float32Array(W); let mean=0;
+    for (let x=0;x<W;x++){ const o=(y*W+x)*4; row[x]=(d[o]+d[o+1]+d[o+2])/765; mean+=row[x]; } mean/=W;
+    let pk=0; for (let i=0;i<256;i++){ const f=i/256*W, j=Math.floor(f), fr=f-j; let s=0;
+      for (let k=-2;k<=2;k++){ const a=row[(j+k+W)%W], b=row[(j+k+1+W)%W]; s+=(a+(b-a)*fr)*(3-Math.abs(k)); }
+      table[i]=s/9-mean; pk=Math.max(pk,Math.abs(table[i])); }
+    if (pk<.01){ for (let i=0;i<256;i++) table[i]=Math.sin(i/256*6.2832); return true; }
+    for (let i=0;i<256;i++) table[i]/=pk; return true;
+  }
+  const midiOfDeg=d=>{ const C=EM.cart; const k=C&&C.key?C.key():{root:9,sc:[0,2,3,5,7,8,10],oct:0}; const L=k.sc.length, o=Math.floor(d/L);
+    return 48+k.root+12*(k.oct+(+S.get('wcv.oct')||0))+12*o+k.sc[((d%L)+L)%L]; };
+  function note(midi, vel=.8, dec, tone){
+    if (!node){ if (S.get('wcv.on')) ensure(); return; }
+    node.port.postMessage({note:midi, vel:Math.max(.05,Math.min(1,vel)), dec:dec==null?S.get('wcv.decay'):(S.get('wcv.decay')*.5+dec*.5), tone:tone==null?S.get('wcv.tone'):(S.get('wcv.tone')*.5+tone*.5)});
+  }
+  function playing(){ return EM.cart && EM.cart.seqs.some(q=>S.get(EM.cart.P(q.i,'on'))&&S.get(EM.cart.P(q.i,'show'))&&S.get(EM.cart.P(q.i,'target'))==='voice'); }
+  function step(now){
+    if (!node) return; const g=k=>S.get('wcv.'+k), on=g('on');
+    const ratio=g('whole')?Math.max(.5,Math.round(g('ratio')*2)/2):g('ratio');
+    const p={on:on?1:0, wave:g('wave'), ratio, index:g('index'), ring:g('ring'), fold:g('fold'), sym:g('sym'), res:g('res'), gate:g('gate'), drone:g('drone')?1:0, tone:g('tone'), spread:g('spread'), level:g('level')};
+    const js=JSON.stringify(p); if (js!==sent){ sent=js; node.port.postMessage({p}); }
+    if (!on || (EM.offline&&EM.offline.on)) return;
+    if (p.wave==='table' && now-lastTab>110){ lastTab=now; rowPos=g('rscan')>0?(rowPos+g('rscan')*.03)%1:g('row'); if (readRow()) node.port.postMessage({table}); }
+    const trig=g('trig'); if (!trig||trig==='none'||playing()) return;   // a sequencer playing it takes over
+    const v=EM.audio.sig(trig);
+    if (armed && v>.55){ armed=false; const n=Math.round(EM.audio.sig(g('pitch'))*(3+g('range')*11)); note(midiOfDeg(n), .55+.45*Math.min(1,EM.audio.sig('level')*2+.3)); }
+    else if (v<.35) armed=true;
+  }
+  EM.loop.add('wcv', step, {phase:31});
+  S.on('wcv.on', v=>{ if (v) ensure(); });
+
+  /* 🎲 */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2), set=(k,v)=>S.set('wcv.'+k,v);
+  async function randomize(){
+    await ensure();
+    set('wave',Math.random()<.35?'table':'fm'); set('whole',Math.random()<.75); set('ratio',pick([.5,1,1.5,2,2,3,3.5,4,5,7,R(.3,6)]));
+    set('index',R(0,.7)); set('ring',Math.random()<.6?0:R(.2,1)); set('fold',R(0,.8)); set('sym',Math.random()<.5?0:R(0,.6));
+    set('row',R(0,1)); set('rscan',Math.random()<.5?0:R(.05,.5)); set('decay',R(.08,.7)); set('tone',R(.3,.9)); set('res',R(0,.6));
+    set('gate',pick(['both','both','both','lp','vca'])); set('drone',Math.random()<.12); set('trig',pick(['beat','beat','onset','sKick','sHat','m1','m2','lfoFast','rand']));
+    set('pitch',pick(['pHue','pBright','pX','pY','m1','m2','m3','rand','centroid'])); set('range',R(.2,.9)); set('oct',pick([-1,0,0,1])); set('spread',R(.2,.9)); set('level',R(.55,.9));
+    if (EM.mod){ const L=Object.assign({},S.raw('mod.links')); for (const k of ['wcv.fold','wcv.index']) delete L[k];
+      if (Math.random()<.5) L['wcv.fold']={src:pick(['m1','m2','m3','m4','bright','motion','level']),amt:R(.2,.5)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+      if (Math.random()<.3) L['wcv.index']={src:pick(['m1','m2','m3','m4','high']),amt:R(.15,.4)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+      S.set('mod.links',L); }
+    set('on',true);
+  }
+  return { ensure, note, randomize, readRow, WAVES, GATE, table, get node(){ return node; }, get strip(){ return strip; } };
 })();
 
 /* ---- ui/visuals.js ---- */
@@ -6945,6 +7069,42 @@ EM.uiCart = (function(){
   return { build };
 })();
 
+/* ---- ui/voice.js ---- */
+/* Electric Mountain · ui/voice.js — the West coast voice panel (Sound tab, after the sequencers):
+   wave + wave picture, oscillator, fold, strike, how it's played, and the 🎲. */
+EM.uiVoice = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, V=EM.voice;
+  const P=k=>'wcv.'+k; let cv=null, cx=null, root=null;
+  /* the wave as it comes out of the folder (one cycle), drawn like a scope */
+  function draw(){
+    if (!cv||!root.isConnected||root.closest('[hidden]')) return;
+    const r=cv.getBoundingClientRect(), dpr=Math.min(2,devicePixelRatio||1), W=Math.max(10,Math.round(r.width*dpr)), H=Math.round(r.height*dpr);
+    if (cv.width!==W||cv.height!==H){ cv.width=W; cv.height=H; }
+    const g=k=>S.get(P(k)), tab=g('wave')==='table', ratio=g('whole')?Math.max(.5,Math.round(g('ratio')*2)/2):g('ratio'), idx=g('index')*g('index')*8, fold=1+g('fold')*7, sym=g('sym')*1.5*g('fold'), ring=g('ring');
+    cx.fillStyle='#0b0b0a'; cx.fillRect(0,0,W,H); cx.strokeStyle='#ffffff14'; cx.beginPath(); cx.moveTo(0,H/2); cx.lineTo(W,H/2); cx.stroke();
+    cx.strokeStyle='#7cf2c8'; cx.lineWidth=1.5*dpr; cx.beginPath();
+    for (let i=0;i<=W;i++){ const ph=i/W, m=Math.sin(6.2832*ph*ratio); let x;
+      if (tab){ let q=ph+idx*.04*m; q-=Math.floor(q); const f=q*256, j=f|0; x=V.table[j%256]+(V.table[(j+1)%256]-V.table[j%256])*(f-j); } else x=Math.sin(6.2832*ph+idx*m);
+      x=x*(1-ring)+x*m*ring; x=Math.sin(1.5708*(x*fold+sym)); const y=H/2-x*H*.42; i?cx.lineTo(i,y):cx.moveTo(i,y); }
+    cx.stroke();
+  }
+  function build(after){
+    cv=h('canvas',{class:'wcvscope','aria-label':'The wave, one cycle'}); cx=cv.getContext('2d');
+    const opts=()=>EM.mod.options({none:'Nothing (sequencers only)'}), pOpts=()=>EM.mod.options();
+    const tabOnly=[slider(P('row')), slider(P('rscan'))];
+    root=section('West coast voice',{color:'grn',key:'wcv',sub:'A complex oscillator: FM or a wave read from a row of the picture, ring mod and a wavefolder, through a low-pass gate that strikes like a mallet. Plays on any signal, or set a sequencer to play it.'},
+      row(toggle(P('on'),{label:'On'}), button('🎲 Randomize',()=>V.randomize(),{learn:'random-wcv',title:'A new west coast sound and how it plays, and switches it on'}), toggle(P('drone'),{label:'Drone'}), button('Strike',()=>{ V.ensure().then(()=>{ if (!S.get(P('on'))) S.set(P('on'),true); V.note(57+Math.floor(Math.random()*12)); }); },{id:'wcvStrike',title:'Play one note'})),
+      cv,
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'wcv-osc'}, h('h3',{},'Oscillator'), grid(select(P('wave')), slider(P('ratio')), slider(P('index')), slider(P('ring')), slider(P('fold')), slider(P('sym')), ...tabOnly), row(toggle(P('whole'),{label:'Whole-number ratios'}))),
+        h('div',{class:'spunit','data-unit':'wcv-gate'}, h('h3',{},'Low-pass gate'), grid(select(P('gate')), slider(P('decay')), slider(P('tone')), slider(P('res')), slider(P('spread')), slider(P('level')))),
+        h('div',{class:'spunit','data-unit':'wcv-play'}, h('h3',{},'Playing'), grid(select(P('trig'),{options:opts}), select(P('pitch'),{options:pOpts}), slider(P('range')), slider(P('oct'))))));
+    const sync=()=>{ const t=S.get(P('wave'))==='table'; tabOnly.forEach(e=>e.hidden=!t); }; S.on(P('wave'),sync); sync();
+    after.after(root); EM.loop.add('ui-wcv', draw, {phase:90, every:3}); return root;
+  }
+  return { build };
+})();
+
 /* ---- ui/space.js ---- */
 /* Electric Mountain · ui/space.js — the Space & echoes panel (Sound tab, after the sequencers):
    three units, each with its own On and 🎲, plus one 🎲 for all three. */
@@ -7206,6 +7366,12 @@ EM.tour = (function(){
       {el:'[data-path="vis.key#luma"]',t:'Luma key',b:`<p>Lets only the bright or the dark parts through. With the shape set to <em>No shape</em> it is a plain keyer.</p>`},
       {el:'[data-path="vis.key#at"]',t:'Where',b:`<p><em>Before feedback</em> feeds the shape into video feedback and echo so it smears and tunnels; <em>On top</em> keeps it crisp over everything.</p>`},
       {el:'[data-learn="random-key"]',t:'Randomize',b:`<p>A new shape, fill and colours, often with size or rotation linked to the beat or a modulator. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too. Assign mod moves any slider here.</p>`}]},
+    wcv:{name:'West coast voice',sub:'FM or picture wavetable, ring mod, wavefolder and a low-pass gate',steps:[
+      {el:'[data-sec="wcv"]',t:'West coast voice',b:`<p>A four-voice complex oscillator. <em>Strike</em> plays one note; the scope shows one cycle of the wave as it leaves the folder.</p>`},
+      {el:'[data-unit="wcv-osc"]',t:'Oscillator',b:`<p><em>Complex FM</em> bends a sine with a second oscillator at <em>Mod ratio</em>; <em>Picture wavetable</em> reads a row of the picture as the wave (<em>Row scan</em> walks down it). <em>Ring mod</em> and <em>Fold</em> add harmonics.</p>`},
+      {el:'[data-unit="wcv-gate"]',t:'Low-pass gate',b:`<p>One envelope opens the filter and the level together, like a mallet on wood. <em>Resonance</em> makes it ring; <em>Drone</em> holds it open.</p>`},
+      {el:'[data-unit="wcv-play"]',t:'Playing',b:`<p>It plays on any signal, with notes picked by another signal in the synth's key. Or set a sequencer's <em>Plays</em> to <em>West coast voice</em>: the sequencer takes over.</p>`},
+      {el:'[data-learn="random-wcv"]',t:'Randomize',b:`<p>A new sound and way of playing, and switches it on, sometimes with a mod link on Fold or FM index. <em>R</em> on the Sound tab and <em>Shift+R</em> can bring it in too.</p>`}]},
     space:{name:'Space & echoes',sub:'Spread filter, tape echo and a reverb that morphs into echoes, on the whole mix',steps:[
       {el:'[data-sec="space"]',t:'Space & echoes',b:`<p>Three units on the whole mix, before the master EQ and limiter. Each has its own <em>On</em> and 🎲; <em>Randomize all three</em> brings them in together. Renders include them.</p>`},
       {el:'[data-unit="flt"]',t:'Spread filter',b:`<p>A stereo filter. <em>Spread</em> pulls the left and right cut-offs apart so the mix opens up; <em>Drive</em> warms it before the filter.</p>`},
@@ -7273,7 +7439,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','space','visuals','key','fstore','mod','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','space','visuals','key','fstore','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -7404,7 +7570,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); }
     else if (t==='visuals'||t==='mix') EM.scenes.randomizeVisuals();
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); }
     else if (EM.synth) EM.synth.random(); else EM.scenes.randomizeVisuals();
@@ -7425,7 +7591,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiSpace.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiSpace.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
