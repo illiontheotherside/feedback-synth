@@ -1337,6 +1337,7 @@ EM.pipeline = (function(){
       {tA:I.main.tex, tP:I.prev.tex, tB:I.ovl.tex, tF:fb[fbi].tex});
     fbi=1-fbi; let out=fb[fbi].tex;
     if (EM.keyer) out=EM.keyer.apply(out, I, now, 'pre');   // shape & key before feedback: the feedback swirls it
+    if (EM.warp) out=EM.warp.apply(out, I, now, 'pre');     // picture warps before feedback: the feedback folds them again
     if (EM.fstore) out=EM.fstore.apply(out, I, now, 'pre');  // frame store transitions before feedback
     const dt=Math.max(0,Math.min(.1,(now-lastDraw)/1000)); lastDraw=now; const f60=dt*60;
     if (fx.vfb.on){ const v=fx.vfb;
@@ -1368,6 +1369,7 @@ EM.pipeline = (function(){
       G.draw(P.look, lk[1-li], U, {tIn:out, tPrev:lk[li].tex, tDirt:dirt, tRing:{arr:ring}}); li=1-li; out=lk[li].tex;
     } else lookFresh=true;
     if (EM.fstore) out=EM.fstore.apply(out, I, now, 'post'); // frame store transitions on top
+    if (EM.warp) out=EM.warp.apply(out, I, now, 'post');
     if (EM.keyer) out=EM.keyer.apply(out, I, now, 'post');  // shape & key on top
     return {tex:out, gain};
   }
@@ -1459,6 +1461,115 @@ void main(){
     S.set('mod.links', L);
   }
   return { apply, randomize, DEF, SHAPES, FILLS, LUMA, BLENDS };
+})();
+
+/* ---- video/warp.js ---- */
+/* Electric Mountain · video/warp.js — Picture warps (in the spirit of LZX ramp, angle and coordinate modules,
+   low-res graphics and video oscillators). One GPU pass, three stages in order:
+     warp         remaps where the picture is read from: polar, kaleidoscope, tunnel, swirl, mirror, scrolling
+                  ramps, perspective floor, fisheye, ripple; centre, zoom, rotation + spin, twist
+     video osc    stripes and moiré drawn from the sound's waveform at audio rate, blended over the picture
+     8-bit        chunky pixels, few colours, a Bayer dither and old palettes
+   Runs before video feedback (so the feedback folds it again) or on top. The clock is the frame time, so
+   offline renders get exactly the same motion. State: vis.warp (one object; Assign mod reaches 'vis.warp#k'). */
+EM.warp = (function(){
+  const S=EM.state, G=EM.gl;
+  const DEF={on:false, at:'pre', mode:'2', seg:6, zoom:.5, rot:0, spin:0, twist:0, x:.5, y:.5, scroll:0, amt:1,
+    bits:0, levels:6, dither:.5, pal:'0', osc:0, freq:.4, angle:.25, moire:0, oscSpeed:.2, wave:.5, oscBlend:'0', hue:.5};
+  S.define('vis.warp', DEF, {label:'Picture warps'});
+  const MODES={0:'No warp',1:'Polar (unwrap)',2:'Kaleidoscope',3:'Tunnel',4:'Swirl',5:'Mirror',6:'Scrolling ramps',7:'Perspective floor',8:'Fisheye',9:'Ripple'};
+  const PALS={0:'Full colour (levels)',1:'Pocket green',2:'CGA cyan/magenta',3:'Amber screen',4:'Black & white'};
+  const OBL={0:'Add',1:'Multiply',2:'Difference',3:'Replace'};
+  const FS=`#version 300 es
+precision highp float; in vec2 vUv; out vec4 o;
+uniform sampler2D tIn, tW; uniform vec2 res; uniform int mode, pal, oblend; uniform float seg, zoom, ang, twist, cx, cy, scr, amt, bits, levels, dither, osc, freq, oang, moire, ophase, wamt; uniform vec3 oc;
+const float PI=3.14159265;
+vec2 mrep(vec2 u){ return 1.-abs(1.-2.*fract(u*.5)); }   // mirrored repeat: no hard edges
+float bayer(vec2 p){ ivec2 q=ivec2(mod(p,4.)); int i=q.x+q.y*4; int b[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return (float(b[i])+.5)/16.-.5; }
+void main(){
+  float sa=res.x/res.y; vec2 uv=vUv;
+  // 8-bit: read the picture in blocks
+  float px=bits>.001 ? mix(1.,48.,bits*bits) : 1.;
+  vec2 cell=floor(uv*res/px)*px+px*.5; if (px>1.) uv=cell/res;
+  vec2 c=vec2(cx,cy); vec2 p=(uv-c)*vec2(sa,1.);
+  float z=pow(4.,(zoom-.5)*2.);
+  float r=length(p), a=atan(p.y,p.x);
+  vec2 q=uv;
+  if (mode>0){
+    a+=ang+twist*r*6.;
+    if (mode==1){ q=vec2(fract(a/(2.*PI)+.5), r*z*1.4); }
+    else if (mode==2){ float k=max(2.,floor(seg)), w=2.*PI/k; float b=mod(a,w); b=min(b,w-b); q=c+vec2(cos(b),sin(b))*r/z/vec2(sa,1.); q=mrep(q); }
+    else if (mode==3){ q=vec2(fract(a/(2.*PI)*max(1.,floor(seg/2.))+.5), fract(.15/max(r,.001)*z+scr)); }
+    else if (mode==4){ float b=a+(1.2+twist*3.)*exp(-r*2.5)*3.; q=c+vec2(cos(b),sin(b))*r/z/vec2(sa,1.); q=mrep(q); }
+    else if (mode==5){ vec2 m=abs(p); float ca=cos(ang), sn=sin(ang); m=mat2(ca,-sn,sn,ca)*m; q=mrep(c+m/z/vec2(sa,1.)); }
+    else if (mode==6){ float ca=cos(ang), sn=sin(ang); vec2 m=mat2(ca,-sn,sn,ca)*p; q=mrep(c+m/z/vec2(sa,1.)+vec2(scr,scr*.37)); }
+    else if (mode==7){ float ca=cos(ang), sn=sin(ang); vec2 m=mat2(ca,-sn,sn,ca)*p; float d=max(.02,abs(m.y)+.06); q=mrep(vec2(m.x/d*.35/z+.5, .3/d/z+scr)); }
+    else if (mode==8){ float k=pow(r,mix(.4,2.2,zoom)); q=mrep(c+vec2(cos(a),sin(a))*k/vec2(sa,1.)); }
+    else if (mode==9){ float rr=r+sin(r*seg*6.-scr*12.)*.03*z; q=mrep(c+vec2(cos(a),sin(a))*rr/vec2(sa,1.)); }
+  }
+  vec3 base=texture(tIn,uv).rgb;
+  vec3 col=mix(base, texture(tIn,q).rgb, mode>0?amt:0.);
+  // video oscillator: a grating whose phase is pushed by the waveform, a second slightly turned grating for moiré
+  if (osc>.001){
+    vec2 d=vec2(cos(oang*PI),sin(oang*PI)), pp=(uv-.5)*vec2(sa,1.);
+    float along=dot(pp,d), across=dot(pp,vec2(-d.y,d.x));
+    float w=texture(tW,vec2(fract(across*.5+.5),.5)).r*2.-1.;
+    float f=mix(3.,140.,freq*freq);
+    float g=.5+.5*sin(2.*PI*(along*f+ophase)+w*wamt*6.);
+    if (moire>.001){ vec2 d2=vec2(cos(oang*PI+moire*.2),sin(oang*PI+moire*.2)); g*=.5+.5*sin(2.*PI*(dot(pp,d2)*f*(1.+moire*.05)-ophase*.7)); g=sqrt(g); }
+    vec3 s=oc*g;
+    col = oblend==0 ? col+s*osc : oblend==1 ? mix(col,col*g*1.6,osc) : oblend==2 ? mix(col,abs(col-s),osc) : mix(col,s,osc);
+  }
+  // 8-bit colour: levels or a palette, dithered
+  if (bits>.001){
+    float L=max(2.,floor(levels)), dz=bayer(gl_FragCoord.xy/px)*dither/(L-1.);
+    if (pal==0){ col=floor(clamp(col+dz,0.,1.)*(L-1.)+.5)/(L-1.); }
+    else { float y=dot(col,vec3(.299,.587,.114))+dz; float s=clamp(floor(y*3.99),0.,3.);
+      vec3 P0,P1,P2,P3;
+      if (pal==1){ P0=vec3(.06,.22,.06); P1=vec3(.19,.38,.19); P2=vec3(.55,.67,.06); P3=vec3(.61,.74,.06); }
+      else if (pal==2){ P0=vec3(0.); P1=vec3(.33,1.,1.); P2=vec3(1.,.33,1.); P3=vec3(1.); }
+      else if (pal==3){ P0=vec3(.05,.02,0.); P1=vec3(.45,.2,0.); P2=vec3(.85,.45,.05); P3=vec3(1.,.75,.3); }
+      else { P0=vec3(0.); P1=vec3(.33); P2=vec3(.66); P3=vec3(1.); }
+      col = s<.5?P0:s<1.5?P1:s<2.5?P2:P3; }
+  }
+  o=vec4(col,1.);
+}`;
+  let P=null, T=[null,null], ti=0, wtex=null; const wbuf=new Uint8Array(256*4);
+  const hsv=(h,s=.8,v=1)=>{ const f=n=>{ const k=(n+h*6)%6; return v-v*s*Math.max(0,Math.min(k,4-k,1)); }; return [f(5),f(3),f(1)]; };
+  /* the sound's waveform (live, or the render's) as a 256 x 1 texture */
+  function waveTex(){ const gl=G.gl; if (!wtex){ wtex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,wtex);
+      for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.REPEAT],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v); }
+    const w=(EM.offline&&EM.offline.on&&EM.offline.wave)||EM.analysis.wave; let pk=.05;
+    if (w) for (let i=0;i<w.length;i+=4) pk=Math.max(pk,Math.abs(w[i]));
+    for (let i=0;i<256;i++){ const v=w?w[Math.floor(i*w.length/256)]/pk:0; wbuf[i*4]=Math.max(0,Math.min(255,Math.round(127.5+v*127))); }
+    gl.bindTexture(gl.TEXTURE_2D,wtex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,1,0,gl.RGBA,gl.UNSIGNED_BYTE,wbuf); return wtex; }
+  function apply(out, I, now, at){
+    const k=S.get('vis.warp'); if (!k||!k.on||(k.at||'pre')!==at) return out;
+    if (!P) P=G.program('warp',FS);
+    const [W,H]=EM.pipeline.size; T[0]=G.fit(T[0],W,H); T[1]=G.fit(T[1],W,H); ti=1-ti; const tgt=T[ti], t=now/1000;
+    G.draw(P, tgt, {res:[W,H], mode:{i:+k.mode}, pal:{i:+k.pal}, oblend:{i:+k.oscBlend}, seg:+k.seg, zoom:+k.zoom, ang:(+k.rot+(+k.spin)*t*.25)*2*Math.PI, twist:+k.twist,
+      cx:+k.x, cy:+k.y, scr:(+k.scroll)*t*.3, amt:+k.amt, bits:+k.bits, levels:+k.levels, dither:+k.dither, osc:+k.osc, freq:+k.freq, oang:+k.angle, moire:+k.moire,
+      ophase:(+k.oscSpeed)*t*2, wamt:+k.wave, oc:hsv(+k.hue)}, {tIn:out, tW:+k.osc>.001?waveTex():out});
+    return tgt.tex;
+  }
+  /* 🎲 brings warps into the chain: a warp most of the time, sometimes 8-bit or a video oscillator on top */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  function randomize(){
+    const mode=pick(['1','2','2','2','3','3','4','5','6','7','8','9', Math.random()<.3?'0':'2']);
+    const eight=Math.random()<.3, osc=Math.random()<.35||mode==='0';
+    S.set('vis.warp', Object.assign({}, S.raw('vis.warp'), {on:true, at:Math.random()<.55?'pre':'post', mode, seg:pick([3,4,5,6,6,8,10,12]), zoom:R(.3,.7), rot:R(0,1),
+      spin:Math.random()<.5?0:R(-.6,.6), twist:Math.random()<.6?0:R(-.5,.5), x:Math.random()<.7?.5:R(.3,.7), y:Math.random()<.7?.5:R(.3,.7), scroll:Math.random()<.5?0:R(-.8,.8), amt:R(.7,1),
+      bits:eight?R(.25,.75):0, levels:pick([2,3,4,6,8]), dither:R(0,1), pal:eight?pick(['0','0','1','2','3','4']):'0',
+      osc:osc?R(.25,.8):0, freq:R(.1,.8), angle:R(0,1), moire:Math.random()<.5?0:R(.2,1), oscSpeed:R(-.6,.6), wave:R(0,1), oscBlend:pick(['0','0','1','2','3']), hue:R(0,1)}));
+    const L=Object.assign({}, S.raw('mod.links')); for (const x of Object.keys(L)) if (x.startsWith('vis.warp#')) delete L[x];
+    const src=()=>pick(['beat','bass','level','onset','sKick','m1','m2','m3','m4','lfoSlow','motion','bright']);
+    if (Math.random()<.55) L['vis.warp#zoom']={src:src(),amt:R(.1,.3)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+    if (Math.random()<.4) L['vis.warp#twist']={src:pick(['m1','m2','bass','lfoSlow']),amt:R(.1,.4)*(Math.random()<.5?-1:1),min:-1,max:1,step:.01};
+    if (Math.random()<.35) L['vis.warp#seg']={src:pick(['m1','m2','m3','beat']),amt:R(.2,.5),min:2,max:16,step:1};
+    if (osc && Math.random()<.5) L['vis.warp#freq']={src:src(),amt:R(.1,.3),min:0,max:1,step:.01};
+    S.set('mod.links', L);
+  }
+  return { apply, randomize, DEF, MODES, PALS, OBL };
 })();
 
 /* ---- video/mixer.js ---- */
@@ -4861,6 +4972,7 @@ EM.scenes = (function(){
     S.set('vis.cutMain',['1','2','4','8','onset'][Math.random()*5|0]); S.set('vis.cutOvl',['2','4','8','16'][Math.random()*4|0]);
     S.set('vis.blend',String(Math.random()*5|0)); S.set('vis.fadeLen',+(Math.random()<.5?0:Math.random()*1.2).toFixed(2));
     if (EM.keyer && (S.get('vis.key').on || Math.random()<.35)) EM.keyer.randomize();
+    if (EM.warp && (S.get('vis.warp').on || Math.random()<.35)) EM.warp.randomize();
     if (EM.fstore && (S.get('vis.fs').on || Math.random()<.3)) EM.fstore.randomize(); }
   /* old visuals scene format -> paths */
   function fromVisuals(v){ const o={}; if (!v) return o;
@@ -6881,6 +6993,32 @@ EM.uiKey = (function(){
   return { build };
 })();
 
+/* ---- ui/warp.js ---- */
+/* Electric Mountain · ui/warp.js — the Picture warps panel on the Visuals tab (after Shape & key). */
+EM.uiWarp = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, X=EM.warp, P='vis.warp';
+  const sl=(k,label,min=0,max=1,step=.01)=>slider(P,{key:k,label,min,max,step});
+  function build(pane){
+    const segRow=sl('seg','Segments',2,16,1), scrRow=sl('scroll','Scroll speed',-1,1);
+    const root=section('Picture warps',{color:'blu',key:'warp',sub:'Folds the picture: polar, kaleidoscope, tunnel, swirl, mirror, scrolling ramps, a perspective floor. A video oscillator draws stripes and moiré from the sound itself, and 8-bit turns it into chunky pixels with old palettes. Before feedback, the feedback folds it again.'},
+      row(toggle(P,{key:'on',label:'On'}), button('🎲 Randomize',()=>X.randomize(),{learn:'random-warp',title:'A new warp (sometimes 8-bit or a video oscillator too), and switches it on'})),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'warp-warp'}, h('h3',{},'Warp'),
+          grid(select(P,{key:'mode',label:'Warp',options:X.MODES}), select(P,{key:'at',label:'Where',options:{pre:'Before feedback',post:'On top of everything'}}),
+            segRow, sl('zoom','Zoom'), sl('rot','Rotation'), sl('spin','Spin',-1,1), sl('twist','Twist',-1,1), sl('x','Centre left / right'), sl('y','Centre down / up'), scrRow, sl('amt','Amount'))),
+        h('div',{class:'spunit','data-unit':'warp-osc'}, h('h3',{},'Video oscillator'),
+          grid(sl('osc','Amount'), sl('freq','Frequency'), sl('angle','Angle'), sl('moire','Moiré'), sl('oscSpeed','Drift',-1,1), sl('wave','Sound in the stripes'), sl('hue','Colour'),
+            select(P,{key:'oscBlend',label:'Blend',options:X.OBL}))),
+        h('div',{class:'spunit','data-unit':'warp-8bit'}, h('h3',{},'8-bit'),
+          grid(sl('bits','Pixel size'), sl('levels','Colour levels',2,16,1), sl('dither','Dither'), select(P,{key:'pal',label:'Palette',options:X.PALS})))));
+    const sync=()=>{ const k=S.get(P), m=String(k.mode); segRow.hidden=!['2','3','9'].includes(m); scrRow.hidden=!['3','6','7','9'].includes(m); };
+    S.on(P,sync); sync();
+    const key=pane.querySelector('[data-sec="key"]'); if (key) key.after(root); else pane.append(root);
+    return root;
+  }
+  return { build };
+})();
+
 /* ---- ui/fstore.js ---- */
 /* Electric Mountain next · ui/fstore.js — the Frame store panel on the Visuals tab (after Shape & key). */
 EM.uiFstore = (function(){
@@ -7448,6 +7586,12 @@ EM.tour = (function(){
       {el:'[data-path="seq.s1.mode"]',t:'Mode',b:`<p><em>Raster</em> reads row by row, like a 16-step drum machine. <em>X / Y</em> gives each axis its own clock and direction, so the path wanders. <em>Addressed</em> lets two signals pick the cell.</p>`},
       {el:'[data-path="seq.s1.xclk"]',t:'Clocks',b:`<p>A beat division, or any signal: hits, synth drums, modulators, or another sequencer's gate.</p>`},
       {el:'[data-learn="random-cart-1"]',t:'Randomize',b:`<p>A new pattern, groove, path and sound, and switches it on. <em>Shift+R</em> can bring one in too. Each sequencer's note, gate and mod row show up as sources everywhere.</p>`}]},
+    warp:{name:'Picture warps',sub:'Kaleidoscopes, tunnels, polar folds, video oscillators and 8-bit',steps:[
+      {el:'[data-sec="warp"]',t:'Picture warps',b:`<p>Folds the picture. Before feedback, the feedback folds it again, so a kaleidoscope keeps multiplying. Renders get exactly the same motion.</p>`},
+      {el:'[data-unit="warp-warp"]',t:'Warp',b:`<p>Pick <em>Polar</em>, <em>Kaleidoscope</em>, <em>Tunnel</em>, <em>Swirl</em>, <em>Mirror</em>, <em>Scrolling ramps</em>, <em>Perspective floor</em>, <em>Fisheye</em> or <em>Ripple</em>. <em>Spin</em> and <em>Scroll</em> keep it moving; <em>Twist</em> turns the middle more than the edges.</p>`},
+      {el:'[data-unit="warp-osc"]',t:'Video oscillator',b:`<p>Stripes drawn by an oscillator. <em>Sound in the stripes</em> bends them with the waveform you hear; <em>Moiré</em> lays a second, slightly turned set over them.</p>`},
+      {el:'[data-unit="warp-8bit"]',t:'8-bit',b:`<p>Chunky pixels, a few colour levels and a dither, or an old palette (pocket green, CGA, amber).</p>`},
+      {el:'[data-learn="random-warp"]',t:'Randomize',b:`<p>A new warp, sometimes with 8-bit or a video oscillator, and switches it on, often with a mod link on Zoom, Twist or Segments. <em>R</em> on Visuals and <em>Shift+R</em> can bring it in too.</p>`}]},
     fstore:{name:'Frame store',sub:'Freeze stills and transition to them',steps:[
       {el:'[data-sec="fstore"]',t:'Frame store',b:`<p>Eight stills grabbed from the picture, and a fader that moves from the live picture to a still through a transition.</p>`},
       {el:'.fspads',t:'The pads',b:`<p>${phone?'Tap':'Click'} an empty pad to grab what's on screen; ${phone?'tap':'click'} a full one to pick it. <em>Grab</em> refills the chosen pad.</p>`},
@@ -7502,7 +7646,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','space','visuals','key','fstore','mod','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','space','visuals','key','warp','fstore','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -7654,7 +7798,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiSpace.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiSpace.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
