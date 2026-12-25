@@ -363,6 +363,9 @@ body.rack-flipped{overflow:hidden}
 
 .morphpad{display:block;width:100%;max-width:520px;aspect-ratio:1.6;margin:8px auto;border-radius:4px;touch-action:none;box-shadow:inset 0 0 0 1px #0008}
 .morphset{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+
+.gpstream{display:block;width:100%;height:56px;margin:6px 0;border-radius:3px;box-shadow:inset 0 0 0 1px #0006}
+.pllane{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:6px 0}.pllane button{padding:6px 0;font-family:var(--mono,monospace)}
 </style></head>
 <body>
 <script>
@@ -5397,9 +5400,9 @@ EM.fe = (function(){
   S.define('fe.withLoop',false,{label:'Starts with the loop'});
   S.define('fe.skip',[],{label:'Leave alone'});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -5407,7 +5410,7 @@ EM.fe = (function(){
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
 
   /* what can be switched on and off: [path(#key), label] */
-  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],['dist.on','Drive matrix'],['move.on','Movement'],['space.echo.freeze','Echo freeze'],
+  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],['gp.ns.on','Note streams'],['gp.mut.on','Mutator'],['dist.on','Drive matrix'],['move.on','Movement'],['space.echo.freeze','Echo freeze'],
     ['spec.on','Spectral'],['spec.freeze','Spectral freeze'],['space.flt.on','Spread filter'],['space.echo.on','Tape echo'],['space.tex.on','Texturizer']];
     for (let i=1;i<=4;i++) L.push(['seq.s'+i+'.on','Sequencer '+i]);
     for (let i=1;i<=6;i++) L.push(['smp.s'+i+'#mute','Sampler '+i+' mute']);
@@ -5454,7 +5457,7 @@ EM.fe = (function(){
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
-  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','dist.on':'random-dist','move.on':'random-move','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
+  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','gp.ns.on':'random-gp-ns','gp.mut.on':'random-gp-mut','dist.on':'random-dist','move.on':'random-move','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
     const opts=on.map(k=>dice[k]).filter(Boolean).concat(['cut-main','cut-ovl']).filter(k=>!skipped({t:'press',k})); if (opts.length) press(opts[Math.floor(rnd()*opts.length)]); }
   function tick(now){
     if (!playing) return; if (EM.audio.isOffline && !(EM.offline&&EM.offline.on)) return;   // between the render's setup and its first frame
@@ -6620,7 +6623,7 @@ EM.synthLoop = (function(){
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
   const S2=k=>EM.state.get(k);
-  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.fx && (EM.state.get('dist.on')||EM.state.get('move.on')||Math.random()<.25)) EM.fx.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.genplay && (EM.state.get('gp.ns.on')||Math.random()<.2)) EM.genplay.randomize(); if (EM.fx && (EM.state.get('dist.on')||EM.state.get('move.on')||Math.random()<.25)) EM.fx.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -7426,7 +7429,7 @@ EM.players = (function(){
   const RATES={'0.25':'1/16','0.1667':'1/16 triplet','0.5':'1/8','0.3333':'1/8 triplet','0.75':'Dotted 1/8','1':'1/4'};
   const ETIMES={'0.25':'1/16','0.5':'1/8','0.75':'Dotted 1/8','0.3333':'1/8 triplet','1':'1 beat','1.5':'Dotted 1/4','2':'2 beats'};
   const PROGS={follow:'Follow the synth\'s chords','0,5,2,6':'i · VI · III · VII','0,3,4,0':'i · iv · v · i','0,6,5,6':'i · VII · VI · VII','1,4,0,5':'ii · V · I · vi',
-    '0,2,6,3':'i · III · VII · iv','0,0,3,3':'i · i · iv · iv','0':'One chord (drone)',signal:'Follow a signal',random:'Random'};
+    '0,2,6,3':'i · III · VII · iv','0,0,3,3':'i · i · iv · iv','0':'One chord (drone)',lane:'Chord lane (your own)',signal:'Follow a signal',random:'Random'};
   const CHORDS={triad:[0,2,4],seventh:[0,2,4,6],ninth:[0,2,4,6,8],sus2:[0,1,4],sus4:[0,3,4],power:[0,4,7],quartal:[0,3,6],cluster:[0,1,2]};
   const CNAMES={triad:'Triad',seventh:'7th',ninth:'9th',sus2:'Sus 2',sus4:'Sus 4',power:'Power (root + 5th)',quartal:'Fourths',cluster:'Cluster'};
   const PATS={up:'Up',down:'Down',updown:'Up and down',converge:'Outside in',pedal:'Root pedal',random:'Random',chord:'Chord (all together)'};
@@ -7442,7 +7445,7 @@ EM.players = (function(){
   D('bm.chaos',.1,{min:0,max:1,step:.01,label:'Chaos'}); D('bm.swing',0,{min:0,max:.7,step:.01,label:'Swing'}); D('bm.fill',.4,{min:0,max:1,step:.01,label:'Fills (every 4th bar)'});
   D('bm.extra',.5,{min:0,max:1,step:.01,label:'Claps, shakers & perc'}); D('bm.level',.85,{min:0,max:1,step:.01,label:'Level'});
   D('arp.on',false,{label:'Chords & arp on'}); D('arp.prog','0,5,2,6',{label:'Chords',options:PROGS}); D('arp.src','m1',{label:'Signal'}); D('arp.bars','1',{label:'Chord length',options:{'0.5':'2 beats','1':'1 bar','2':'2 bars','4':'4 bars'}});
-  D('arp.chord','seventh',{label:'Chord',options:CNAMES}); D('arp.pat','up',{label:'Pattern',options:PATS}); D('arp.rate','0.25',{label:'Rate',options:RATES});
+  D('arp.lane','0,5,3,4,0,5,6,4',{label:'Chord lane'}); D('arp.chord','seventh',{label:'Chord',options:CNAMES}); D('arp.pat','up',{label:'Pattern',options:PATS}); D('arp.rate','0.25',{label:'Rate',options:RATES});
   D('arp.oct',2,{min:1,max:4,step:1,label:'Octaves'}); D('arp.base',0,{min:-2,max:2,step:1,label:'Octave'}); D('arp.gate',.4,{min:.05,max:1,step:.01,label:'Note length'});
   D('arp.tone',.55,{min:0,max:1,step:.01,label:'Tone'}); D('arp.level',.8,{min:0,max:1,step:.01,label:'Level'}); D('arp.target','lead',{label:'Plays',options:TGTS}); D('arp.pad',false,{label:'Pad follows the chords'});
   D('echo.on',false,{label:'Note echo on'}); D('echo.n',3,{min:1,max:8,step:1,label:'Repeats'}); D('echo.time','0.75',{label:'Time',options:ETIMES});
@@ -7457,7 +7460,7 @@ EM.players = (function(){
   const beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000;
 
   /* what each unit wants from the audio synth: the cartesian sequencers ask, and so do the players */
-  function wants(w){ if (g('bm.on')) w.drums=true; if (g('arp.on')&&g('arp.target')==='lead') w.lead=true; if (g('arp.on')&&g('arp.pad')) w.pad=true; }
+  function wants(w){ if (EM.genplay) EM.genplay.wants(w); if (g('bm.on')) w.drums=true; if (g('arp.on')&&g('arp.target')==='lead') w.lead=true; if (g('arp.on')&&g('arp.pad')) w.pad=true; }
   const playsVoice=()=>!!(g('arp.on')&&g('arp.target')==='voice');
 
   /* the sound: drums on the synth kit, notes on the lead or the voice */
@@ -7488,6 +7491,7 @@ EM.players = (function(){
     if (pr==='follow'){ const x=X(); return x&&x.chord!=null?x.chord:0; }
     if (pr==='signal'){ const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A)||{}; return Math.min(6,Math.floor((+A[g('arp.src')]||0)*7)); }
     if (pr==='random') return Math.floor(rnd()*7);
+    if (pr==='lane'){ const L=String(g('arp.lane')).split(',').map(Number); return L[ci%L.length]||0; }
     const L=pr.split(',').map(Number); return L[ci%L.length]; }
   function chordNotes(deg){ const c=CHORDS[g('arp.chord')]||CHORDS.triad, o=Math.max(1,g('arp.oct')|0), L=key().sc.length, N=[];
     for (let k=0;k<o;k++) for (const d of c) N.push(deg+d+k*L); return N; }
@@ -7528,7 +7532,7 @@ EM.players = (function(){
   const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b,d=2)=>+(a+Math.random()*(b-a)).toFixed(d), set=(p,v)=>S.set('pl.'+p,v);
   const rand={
     bm(){ set('bm.x',R(.2,.85)); set('bm.y',Math.random()<.5?R(0,.35):R(.4,1)); set('bm.chaos',R(0,.35)); set('bm.swing',Math.random()<.5?0:R(.1,.5)); set('bm.fill',R(.1,.8)); set('bm.extra',Math.random()<.2?0:R(.2,.8)); set('bm.on',true); },
-    arp(){ set('arp.prog',pick(Object.keys(PROGS).filter(k=>k!=='signal'||Math.random()<.4))); set('arp.chord',pick(Object.keys(CHORDS))); set('arp.pat',pick(Object.keys(PATS)));
+    arp(){ set('arp.prog',pick(Object.keys(PROGS).filter(k=>k!=='signal'||Math.random()<.4))); if (g('arp.prog')==='lane') set('arp.lane',Array.from({length:8},(_,i)=>i%4===0?0:Math.floor(Math.random()*7)).join(',')); set('arp.chord',pick(Object.keys(CHORDS))); set('arp.pat',pick(Object.keys(PATS)));
       set('arp.rate',pick(['0.25','0.25','0.5','0.1667','0.3333','0.75'])); set('arp.bars',pick(['1','1','2','0.5','4'])); set('arp.oct',1+Math.floor(Math.random()*3)); set('arp.base',pick([-1,0,0,1]));
       set('arp.gate',R(.15,.9)); set('arp.tone',R(.3,.85)); set('arp.target',Math.random()<.3?pick(['voice','phys']):'lead'); set('arp.pad',Math.random()<.45); set('arp.src',pick(['m1','m2','bright','hue','bass']));
       if (g('arp.target')==='voice') S.set('wcv.on',true); if (g('arp.target')==='phys') S.set('phys.on',true); set('arp.on',true); },
@@ -7693,6 +7697,105 @@ EM.keys = (function(){
   function randomize(){ const t=pick(['phys','phys','wcv']); S.set('keys.target',t); S.set('keys.oct',pick([-1,0,0,1])); S.set('keys.snap',Math.random()<.6);
     if (t==='phys') EM.phys.randomize(); else if (EM.voice) EM.voice.randomize(); }
   return { on, off, fromMidi, randomize, snap, TG, listen:f=>lis.add(f) };
+})();
+
+/* ---- synth/genplay.js ---- */
+/* Electric Mountain · synth/genplay.js — the Generators (after Reason's generative players), next to the Players:
+   Mutator: every few bars it changes some of the sequencers' notes and gates (and can drift the beat map), or snaps back.
+   Note streams: three streams of notes at their own rates and densities, walking or jumping in the rig's key,
+   optionally kept to the chord's notes, on the synth lead, the West coast voice or the Physical voice.
+   Bassline: writes a bassline into a cartesian sequencer (its own mono synth) and moves it with the chords.
+   Its own 16th clock at loop phase 14, reset for offline renders. State gp.*. */
+EM.genplay = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define('gp.'+p,v,m), g=p=>S.get('gp.'+p), set=(p,v)=>S.set('gp.'+p,v);
+  const EVERY={'1':'Every bar','2':'Every 2 bars','4':'Every 4 bars','8':'Every 8 bars'};
+  const RATES={'0.25':'1/16','0.5':'1/8','0.75':'Dotted 1/8','1':'1/4','1.5':'Dotted 1/4','2':'1/2','4':'1 bar'};
+  const TGTS={lead:'Synth lead',voice:'West coast voice',phys:'Physical voice'};
+  D('mut.on',false,{label:'Mutator on'}); D('mut.every','2',{label:'How often',options:EVERY}); D('mut.amt',.25,{min:0,max:1,step:.01,label:'How much'});
+  D('mut.what','both',{label:'Changes',options:{notes:'Notes',rhythm:'Rhythm',both:'Notes and rhythm'}}); D('mut.seq','all',{label:'Sequencers',options:{all:'All that are on','1':'Sequencer 1','2':'Sequencer 2','3':'Sequencer 3','4':'Sequencer 4'}});
+  D('mut.range',2,{min:1,max:5,step:1,label:'Note jump (scale steps)'}); D('mut.back',false,{label:'Snap back'}); D('mut.bm',0,{min:0,max:1,step:.01,label:'Beat map drift'});
+  D('ns.on',false,{label:'Note streams on'});
+  [['a','0.5',.6],['b','1',.45],['c','0.25',.25]].forEach(([k,r,d])=>{ D('ns.r'+k,r,{label:'Stream '+k.toUpperCase()+' rate',options:RATES}); D('ns.d'+k,d,{min:0,max:1,step:.01,label:'Stream '+k.toUpperCase()+' density'}); });
+  D('ns.range',7,{min:2,max:14,step:1,label:'Range (scale steps)'}); D('ns.walk',.6,{min:0,max:1,step:.01,label:'Walk ↔ jump'}); D('ns.chord',true,{label:'Chord notes only'});
+  D('ns.base',0,{min:-2,max:2,step:1,label:'Octave'}); D('ns.len',.5,{min:.05,max:1,step:.01,label:'Note length'}); D('ns.target','phys',{label:'Plays',options:TGTS}); D('ns.level',.7,{min:0,max:1,step:.01,label:'Level'});
+  D('bass.on',false,{label:'Bassline on'}); D('bass.seq','4',{label:'Writes into',options:{'1':'Sequencer 1','2':'Sequencer 2','3':'Sequencer 3','4':'Sequencer 4'}});
+  D('bass.dens',.55,{min:.1,max:1,step:.01,label:'Busy'}); D('bass.oct',.25,{min:0,max:1,step:.01,label:'Octave jumps'}); D('bass.slide',.2,{min:0,max:1,step:.01,label:'Slide'});
+  D('bass.acc',.4,{min:0,max:1,step:.01,label:'Accents'}); D('bass.follow',true,{label:'Follows the chords'}); D('bass.evolve','0',{label:'New line',options:{'0':'Never (keep it)','4':'Every 4 bars','8':'Every 8 bars','16':'Every 16 bars'}});
+
+  const ST0={p16:0, s:-1, acc:[0,0,0], pos:[3,5,1], note:0, gate:0};
+  const st=JSON.parse(JSON.stringify(ST0)); let orig={}, flip=false, save=null;
+  const rnd=()=>(EM.rnd||Math.random)(), beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000, X=()=>EM.AS&&EM.AS.seq;
+  const L=()=>EM.cart?EM.cart.key().sc.length:7;
+  const chord=()=>{ const P=EM.players; if (P&&S.get('pl.arp.on')) return P.st.chord; const x=X(); return x&&x.chord!=null?x.chord:0; };
+  const SP=(i,k)=>'seq.s'+i+'.'+k;
+  function play(m,vel,dur){ const A=EM.audio; if (!A.ctx||!A.playable()) return; const t=g('ns.target'); m=Math.max(24,Math.min(108,Math.round(m)));
+    if (t==='phys'&&EM.phys) EM.phys.note(m,vel,Math.min(2,dur)); else if (t==='voice'&&EM.voice) EM.voice.note(m,vel,Math.min(1,dur*1.5)); else { const x=X(); if (x) x.lead(m,vel,dur,.6); } }
+  function wants(w){ if (g('ns.on')&&g('ns.target')==='lead') w.lead=true; }
+
+  /* Mutator */
+  function seqsFor(){ const w=g('mut.seq'); return (w==='all'?[1,2,3,4]:[+w]).filter(i=>S.get(SP(i,'on'))); }
+  function mutate(){
+    const amt=+g('mut.amt'), what=g('mut.what'), rg=+g('mut.range');
+    for (const i of seqsFor()){ const cur=S.raw(SP(i,'steps')); if (!orig[i]) orig[i]=JSON.parse(JSON.stringify(cur));
+      if (g('mut.back')&&flip){ S.set(SP(i,'steps'),JSON.parse(JSON.stringify(orig[i])),'mut'); continue; }
+      const base=g('mut.back')?orig[i]:cur, nx=base.map(s=>{ const o=Object.assign({},s); if (rnd()>=amt) return o;
+        if (what!=='rhythm'){ const j=1+Math.floor(rnd()*rg); o.n=Math.max(-7,Math.min(14,(+o.n||0)+(rnd()<.5?-j:j))); }
+        if (what!=='notes'){ if (rnd()<.6) o.g=!o.g; if (o.d!=null&&rnd()<.4) o.d=(o.d||0)^(1<<Math.floor(rnd()*4)); }
+        return o; });
+      S.set(SP(i,'steps'),nx,'mut'); }
+    flip=!flip;
+    const d=+g('mut.bm'); if (d&&S.get('pl.bm.on')){ const c=v=>+Math.max(0,Math.min(1,v)).toFixed(2); S.set('pl.bm.x',c(S.get('pl.bm.x')+(rnd()-.5)*d*.35),'mut'); S.set('pl.bm.y',c(S.get('pl.bm.y')+(rnd()-.5)*d*.35),'mut'); }
+  }
+  S.on('gp.mut.on',v=>{ if (!v){ orig={}; flip=false; } });
+  S.on('seq',(v,p,src)=>{ if (src!=='mut'&&/steps$/.test(p)){ const i=+p.split('.')[1].slice(1); delete orig[i]; } });   // your own edits become the new original
+
+  /* Bassline: written into a sequencer, raster, 16ths */
+  function writeBass(){ const i=+g('bass.seq'), d=+g('bass.dens'), oc=+g('bass.oct'), ac=+g('bass.acc'), Ln=L();
+    const steps=Array.from({length:16},(_,k)=>{ const strong=k%4===0, eighth=k%2===0; const gate=k===0||rnd()<(strong?.55+d*.45:eighth?d*.8:d*.45);
+      let n=0; const r=rnd(); if (r<oc*.6) n=Ln; else if (r<oc*.6+.18) n=4; else if (r<oc*.6+.26) n=pickA([2,-1,6-Ln,3]);
+      return {n, g:gate, m:rnd()<ac?1:.25, d:0}; });
+    const s=(k,v)=>S.set(SP(i,k),v);
+    s('steps',steps); s('target','own'); s('mode','raster'); s('xclk','0.25'); s('xdir','fwd'); s('ydir','fwd'); s('oct',-1); s('glide',+(g('bass.slide')*.6).toFixed(2));
+    s('dec',+(.18+rnd()*.3).toFixed(2)); s('modcut',+(.2+ac*.5).toFixed(2)); if (S.get(SP(i,'cut'))>.7) s('cut',.45); s('prob',1); s('show',true); s('on',true);
+    delete orig[i]; }
+  const pickA=a=>a[Math.floor(rnd()*a.length)];
+  S.on('gp.bass.on',v=>{ if (v) writeBass(); });
+
+  /* Note streams */
+  function stream(k){ const N=+g('ns.range'), walk=+g('ns.walk'); let p=st.pos[k];
+    if (rnd()<walk) p+=rnd()<.5?-1:1; else p+=(rnd()<.5?-1:1)*(2+Math.floor(rnd()*Math.max(1,N/2)));
+    if (p<0) p=-p; if (p>N) p=2*N-p; p=Math.max(0,Math.min(N,p)); st.pos[k]=p;
+    let deg=p; if (g('ns.chord')&&EM.players){ const C=EM.players.chordNotes(chord()); let best=C[0], bd=99; for (const c of C) for (const o of [-L(),0,L()]){ const dd=Math.abs(c+o-deg); if (dd<bd){ bd=dd; best=c+o; } } deg=best; }
+    return deg+(k===1?L():0)+(+g('ns.base')||0)*L(); }
+
+  function step(now, dt){
+    const on=g('mut.on')||g('ns.on')||(g('bass.on')&&(g('bass.follow')||g('bass.evolve')!=='0')), A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A);
+    st.gate*=Math.exp(-dt/.12);
+    if (!on){ st.p16=0; st.s=-1; st.acc=[0,0,0]; }
+    else { const bs=beatS(); st.p16+=dt/(bs/4);
+      while (st.p16>=st.s+1){ st.s++; if (st.s%16!==0) continue; const bar=st.s/16;
+        if (g('mut.on')&&bar>0&&bar%(+g('mut.every'))===0) mutate();
+        if (g('bass.on')){ const ev=+g('bass.evolve'); if (ev&&bar>0&&bar%ev===0) writeBass();
+          if (g('bass.follow')){ const c=chord(); let t=((c%7)+7)%7; if (t>3) t-=7; const i=+g('bass.seq'); if (S.get(SP(i,'trans'))!==t) S.set(SP(i,'trans'),t,'mut'); } } }
+      if (g('ns.on')) ['a','b','c'].forEach((k,j)=>{ const r=parseFloat(g('ns.r'+k))||.5; st.acc[j]+=dt/(bs*r);
+        while (st.acc[j]>=1){ st.acc[j]-=1; if (rnd()<+g('ns.d'+k)){ const deg=stream(j), m=EM.players.midiOf(deg); play(m,(.45+.55*(+g('ns.level')))*(.65+.35*rnd())*(j===2?.8:1), Math.max(.05,+g('ns.len')*r*bs*1.5)); st.note=Math.max(0,Math.min(1,(m-36)/60)); st.gate=1; } } }); }
+    if (A){ A.gpNote=st.note; A.gpGate=st.gate; }
+  }
+  EM.loop.add('genplay', step, {phase:14});
+  EM.audio.offlineHook({ enter(){ save=JSON.parse(JSON.stringify(st)); Object.assign(st,JSON.parse(JSON.stringify(ST0))); }, exit(){ if (save) Object.assign(st,save); save=null; } });
+
+  /* 🎲 */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  const rand={
+    mut(){ set('mut.every',pick(['1','2','2','4','8'])); set('mut.amt',R(.1,.5)); set('mut.what',pick(['notes','rhythm','both','both'])); set('mut.range',1+Math.floor(Math.random()*4)); set('mut.back',Math.random()<.35); set('mut.bm',Math.random()<.5?0:R(.1,.6));
+      if (!seqsFor().length&&EM.cart){ S.set(SP(1,'show'),true); EM.cart.seqs[0].randomize&&EM.cart.seqs[0].randomize(); S.set(SP(1,'on'),true); } set('mut.on',true); },
+    ns(){ for (const k of ['a','b','c']){ set('ns.r'+k,pick(Object.keys(RATES))); set('ns.d'+k,Math.random()<.25?0:R(.15,.8)); } set('ns.range',4+Math.floor(Math.random()*10)); set('ns.walk',R(.2,.95)); set('ns.chord',Math.random()<.65);
+      set('ns.base',pick([-1,0,0,1])); set('ns.len',R(.15,.9)); set('ns.target',pick(['phys','phys','voice','lead'])); set('ns.level',R(.5,.85));
+      if (g('ns.target')==='phys') S.set('phys.on',true); if (g('ns.target')==='voice') S.set('wcv.on',true); set('ns.on',true); },
+    bass(){ set('bass.dens',R(.3,.9)); set('bass.oct',R(0,.6)); set('bass.slide',R(0,.6)); set('bass.acc',R(.1,.8)); set('bass.follow',Math.random()<.8); set('bass.evolve',pick(['0','0','4','8','16']));
+      if (g('bass.on')) writeBass(); else set('bass.on',true); } };
+  function randomize(){ rand.ns(); if (Math.random()<.6) rand.bass(); if (Math.random()<.5) rand.mut(); }
+  return { wants, randomize, rand, mutate, writeBass, st, RATES };
 })();
 
 /* ---- audio/spectral.js ---- */
@@ -8712,19 +8815,49 @@ EM.uiPlayers = (function(){
     pad.addEventListener('pointermove',e=>{ if (e.buttons||e.pointerType==='touch') if (pad.hasPointerCapture(e.pointerId)) padDrag(e); });
     const dice=(k,l,t)=>button('🎲',()=>PL.rand[k](),{learn:'random-pl-'+k,title:t,class:'dice'});
     const srcRow=h('div',{},select(P('arp.src'),{options:()=>EM.mod.options()}));
+    const RN=['i','ii','iii','iv','v','vi','vii'], lane=h('div',{class:'pllane','data-unit':'pl-lane'});
+    const drawLane=()=>{ const L=String(S.get(P('arp.lane'))).split(',').map(Number); lane.replaceChildren(...L.map((d,i)=>button(RN[((d%7)+7)%7],()=>{ const M=String(S.get(P('arp.lane'))).split(',').map(Number); M[i]=(M[i]+1)%7; S.set(P('arp.lane'),M.join(',')); },{learn:'pl-lane-'+i,title:'Bar '+(i+1)+': tap for the next chord'}))); };
+    S.on(P('arp.lane'),drawLane); drawLane();
     root=section('Players',{color:'red',key:'players',sub:'Four players that perform the rig, like a band in a box. A beat map drummer you steer with one dot, chords and an arpeggio in the rig\'s key, an echo that repeats every note, and a random tool that keeps it human.'},
       row(button('🎲 Randomize',()=>PL.randomize(),{learn:'random-players',title:'A new groove, chords and arp, sometimes with echo and randomness, all switched on'})),
       h('div',{class:'spunits'},
         h('div',{class:'spunit','data-unit':'pl-bm'}, h('h3',{},'Beat map'), row(toggle(P('bm.on'),{label:'On'}), dice('bm','','A new spot on the map, chaos, swing and fills')),
           pad, grd, grid(slider(P('bm.x')), slider(P('bm.y')), slider(P('bm.chaos')), slider(P('bm.swing')), slider(P('bm.fill')), slider(P('bm.extra')), slider(P('bm.level')))),
         h('div',{class:'spunit','data-unit':'pl-arp'}, h('h3',{},'Chords & arp'), row(toggle(P('arp.on'),{label:'On'}), dice('arp','','New chords, pattern and rate'), toggle(P('arp.pad'),{label:'Pad follows'})), chordEl,
-          grid(select(P('arp.prog')), select(P('arp.bars')), select(P('arp.chord')), select(P('arp.pat')), select(P('arp.rate')), select(P('arp.target')), slider(P('arp.oct')), slider(P('arp.base')), slider(P('arp.gate')), slider(P('arp.tone')), slider(P('arp.level'))), srcRow),
+          grid(select(P('arp.prog')), select(P('arp.bars')), select(P('arp.chord')), select(P('arp.pat')), select(P('arp.rate')), select(P('arp.target')), slider(P('arp.oct')), slider(P('arp.base')), slider(P('arp.gate')), slider(P('arp.tone')), slider(P('arp.level'))), srcRow, lane),
         h('div',{class:'spunit','data-unit':'pl-echo'}, h('h3',{},'Note echo'), row(toggle(P('echo.on'),{label:'On'}), dice('echo','','New repeats, time and pitch step'), toggle(P('echo.drums'),{label:'Drums too'})),
           grid(slider(P('echo.n')), select(P('echo.time')), slider(P('echo.pitch')), slider(P('echo.fade')))),
         h('div',{class:'spunit','data-unit':'pl-rt'}, h('h3',{},'Random tool'), row(toggle(P('rt.on'),{label:'On'}), dice('rt','','New amounts of chance and randomness'), toggle(P('rt.drums'),{label:'Drums too'})),
           grid(slider(P('rt.chance')), slider(P('rt.vel')), slider(P('rt.pitch')), slider(P('rt.range'))))));
-    const sync=()=>{ srcRow.hidden=S.get(P('arp.prog'))!=='signal'; }; S.on(P('arp.prog'),sync); sync();
+    const sync=()=>{ srcRow.hidden=S.get(P('arp.prog'))!=='signal'; lane.hidden=S.get(P('arp.prog'))!=='lane'; }; S.on(P('arp.prog'),sync); sync();
     after.after(root); EM.loop.add('ui-players', draw, {phase:90, every:2}); return root;
+  }
+  return { build };
+})();
+
+/* ---- ui/genplay.js ---- */
+/* Electric Mountain · ui/genplay.js — the Generators panel (Sound tab, after the Players): Mutator, Note streams, Bassline. */
+EM.uiGen = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, G=EM.genplay, P=k=>'gp.'+k;
+  let cv=null, cx=null, hist=[];
+  function draw(){ if (!cv||!cv.isConnected||cv.closest('[hidden]')) return;
+    const r=cv.getBoundingClientRect(), d=Math.min(2,devicePixelRatio||1), W=Math.max(10,Math.round(r.width*d)), H=Math.max(10,Math.round(r.height*d)); if (cv.width!==W||cv.height!==H){ cv.width=W; cv.height=H; }
+    hist.push(G.st.gate>.9?G.st.note:null); if (hist.length>120) hist.shift();
+    cx.fillStyle='#0b0b0a'; cx.fillRect(0,0,W,H); cx.fillStyle='#7cf2c8';
+    hist.forEach((n,i)=>{ if (n!=null) cx.fillRect(i/120*W,H-(n*H*.9)-4*d,Math.max(2,W/120),3*d); }); }
+  function build(after){
+    cv=h('canvas',{class:'gpstream','aria-label':'Notes the streams play'}); cx=cv.getContext('2d');
+    const dice=(k,t)=>button('🎲',()=>G.rand[k](),{learn:'random-gp-'+k,title:t,class:'dice'});
+    const root=section('Generators',{color:'grn',key:'gen',sub:'Three generators that write and change music on their own: a mutator that keeps the sequencers evolving, streams of notes that walk through the key, and a bassline writer that follows the chords.'},
+      row(button('🎲 Randomize',()=>G.randomize(),{learn:'random-gen',title:'New note streams, sometimes a bassline and the mutator, all switched on'})),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'gp-mut'}, h('h3',{},'Mutator'), row(toggle(P('mut.on'),{label:'On'}), dice('mut','A new way of mutating'), toggle(P('mut.back'),{label:'Snap back'}), button('Mutate now',()=>G.mutate(),{learn:'gp-mutate'})),
+          grid(select(P('mut.seq')), select(P('mut.every')), select(P('mut.what')), slider(P('mut.amt')), slider(P('mut.range')), slider(P('mut.bm')))),
+        h('div',{class:'spunit','data-unit':'gp-ns'}, h('h3',{},'Note streams'), row(toggle(P('ns.on'),{label:'On'}), dice('ns','New streams'), toggle(P('ns.chord'),{label:'Chord notes only'})), cv,
+          grid(select(P('ns.ra')), slider(P('ns.da')), select(P('ns.rb')), slider(P('ns.db')), select(P('ns.rc')), slider(P('ns.dc')), select(P('ns.target')), slider(P('ns.range')), slider(P('ns.walk')), slider(P('ns.base')), slider(P('ns.len')), slider(P('ns.level')))),
+        h('div',{class:'spunit','data-unit':'gp-bass'}, h('h3',{},'Bassline'), row(toggle(P('bass.on'),{label:'On'}), dice('bass','A new bassline'), button('Write a new line',()=>G.writeBass(),{learn:'gp-bass-write'}), toggle(P('bass.follow'),{label:'Follows the chords'})),
+          grid(select(P('bass.seq')), select(P('bass.evolve')), slider(P('bass.dens')), slider(P('bass.oct')), slider(P('bass.slide')), slider(P('bass.acc'))))));
+    after.after(root); EM.loop.add('ui-gen', draw, {phase:90, every:2}); return root;
   }
   return { build };
 })();
@@ -9700,10 +9833,16 @@ EM.tour = (function(){
     players:{name:'Players',sub:'A drummer, chords and an arp, echo and randomness that play the rig',steps:[
       {el:'[data-sec="players"]',t:'Players',b:`<p>Four players that perform the rig for you, in its key and tempo. Each has its own on switch and 🎲, and the big 🎲 deals out a whole band.</p>`},
       {el:'[data-unit="pl-bm"]',t:'Beat map',b:`<p>A drummer you steer with one dot. Left to right goes from sparse to busy, top to bottom from a straight beat to a broken one. The strip below shows the groove it makes, one row per drum kit slot. <em>Claps, shakers &amp; perc</em> brings in the extra rows. <em>Chaos</em> adds variations, <em>Fills</em> liven up every 4th bar. It plays the synth's drum kit, even when the loop is stopped.</p>`},
-      {el:'[data-unit="pl-arp"]',t:'Chords & arp',b:`<p>Pick a chord progression (or follow the synth, a signal or chance), a chord shape and a pattern. It plays the synth lead or the West coast voice. <em>Pad follows</em> moves the synth pad with the chords.</p>`},
+      {el:'[data-unit="pl-arp"]',t:'Chords & arp',b:`<p>Pick a chord progression (or follow the synth, a signal or chance), a chord shape and a pattern. It plays the synth lead or the West coast voice. <em>Pad follows</em> moves the synth pad with the chords. <em>Chord lane</em> lets you write your own eight bars: tap each chip for the next chord.</p>`},
       {el:'[data-unit="pl-echo"]',t:'Note echo',b:`<p>Repeats every note in time. The <em>pitch step</em> climbs or falls with each repeat, and <em>Fade</em> lets them die away.</p>`},
       {el:'[data-unit="pl-rt"]',t:'Random tool',b:`<p>Keeps it human: skips some notes, varies how hard they hit, and now and then jumps a note up or down the scale.</p>`},
       {el:'[data-learn="random-players"]',t:'Randomize',b:`<p>A new groove, chords and arp, sometimes with echo and randomness. <em>R</em> on Sound and <em>Shift+R</em> can bring them in, Final edit can play them, and their kick, snare, hats, claps, percussion and arp notes are signals any modulator, mapping or Sidechain can follow.</p>`}]},
+    gen:{name:'Generators',sub:'Mutator, note streams and a bassline writer',steps:[
+      {el:'[data-sec="gen"]',t:'Generators',b:`<p>Three generators that write and change music on their own. Each has its own <em>On</em> and 🎲.</p>`},
+      {el:'[data-unit="gp-mut"]',t:'Mutator',b:`<p>Every few bars it changes some notes and gates in the sequencers that are on. <em>Snap back</em> swaps between your pattern and a mutation; <em>Beat map drift</em> nudges the beat map's dot too. Your own edits become the new pattern.</p>`},
+      {el:'[data-unit="gp-ns"]',t:'Note streams',b:`<p>Three streams, each with its own rate and density, walking or jumping through the key. <em>Chord notes only</em> keeps them on the chord the arp or synth is playing. They play the lead, the West coast voice or the Physical voice.</p>`},
+      {el:'[data-unit="gp-bass"]',t:'Bassline',b:`<p>Writes a bassline into a cartesian sequencer and switches it on, on its own mono synth. <em>Follows the chords</em> moves it with each chord; <em>New line</em> writes a fresh one every few bars.</p>`},
+      {el:'[data-learn="random-gen"]',t:'Randomize',b:`<p>New note streams, sometimes a bassline and the mutator, all switched on.</p>`}]},
     kit:{name:'Drum kit',sub:'Build your own kit from glitch, soul, jazz, punk, arena rock and more',steps:[
       {el:'[data-sec="kit"]',t:'Drum kit',b:`<p>The drums every player uses: the loop's score, the sequencers and Beat map. <em>Load a kit</em> gives you a whole set: 808, 909, glitch, funk &amp; soul, jazz, punk &amp; hardcore, arena rock, boom bap, lo-fi, Latin hand drums and more. <em>Rig drums</em> keeps the loop's own sound.</p>`},
       {el:'.kitcard[data-slot="snare"]',t:'Mix and match',b:`<p>Each slot can hold any drum from any kit, so a punk kick can sit under a jazz ride and a soul clap. <em>Tune</em> and <em>Length</em> shape it. ${tap} the pad to hear it. Pads can be MIDI-learned and played by Final edit.</p>`},
@@ -9816,7 +9955,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','phys','keys','spec','voc','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','spec','voc','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -9947,7 +10086,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); if (EM.morph && (S.get('morph.on')||Math.random()<.3)) EM.morph.randomize(); }
@@ -9970,7 +10109,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
