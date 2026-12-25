@@ -241,7 +241,7 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .cpad.now{outline:2px solid #ff8a1e;outline-offset:1px;box-shadow:0 0 calc(4px + var(--glow,0)*18px) #ff8a1ecc,inset 0 0 calc(var(--glow,0)*24px) #ff8a1e88}
 @media (pointer:coarse){.cpad b{font-size:14px}}
 
-.cpad .lanes{display:none;position:absolute;inset:6px 6px 12px;grid-template-columns:1fr 1fr;gap:4px}
+.cpad .lanes{display:none;position:absolute;inset:6px 6px 12px;grid-template-columns:repeat(4,1fr);gap:3px}
 .cgrid.drums .cpad .lanes{display:grid}
 .cgrid.drums .cpad b{display:none}
 .cpad .lane{display:flex;align-items:center;justify-content:center;border-radius:3px;font:11px var(--f-led,monospace);color:#6d685e;background:#0b0b0a;box-shadow:inset 0 1px 2px #000;cursor:pointer}
@@ -286,6 +286,25 @@ body.combi-assign input[type=range][data-path],body.combi-assign button.tog[data
 .patchsel{max-width:180px;font-size:13px}
 .duckchs{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px} .duckchs .lab{width:100%} .duckchs .tog{min-height:30px;padding:4px 9px;font-size:12px}
 .duckmeter{display:inline-block;height:10px;width:0;max-width:120px;background:#7cf2c8;border-radius:2px;box-shadow:0 0 8px #7cf2c8aa;transition:width .05s}
+
+/* Players */
+.bmpad{display:block;width:100%;height:150px;margin:6px 0 4px;border-radius:3px;touch-action:none;cursor:crosshair;box-shadow:inset 0 0 0 1px #0006}
+.bmgrid{display:block;width:100%;height:72px;margin:0 0 6px;border-radius:3px}
+.plchord{display:block;margin:4px 0 6px;padding:4px 8px;background:#0b0b0a;color:#ff8a3d;border-radius:3px;font:13px "Share Tech Mono",monospace;letter-spacing:.06em}
+body.phone .bmpad{height:170px}
+
+.cgrid.drums .cpad .lane{font-size:9px}
+/* Drum kit */
+.kitgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:8px}
+.kitcard{padding:6px 8px 8px;border:1px dashed #00000040;border-radius:3px;background:#00000008}
+.kitcard .kithead{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.kitcard .kitpad{flex:0 0 auto;width:44px;height:34px;border-radius:4px;font:12px var(--f-led,monospace);color:#111;background:radial-gradient(circle at 50% 40%,#ffd08a,#ff8a1e 75%);box-shadow:0 2px 0 #0007,inset 0 1px 0 #fff6;border:0;cursor:pointer;touch-action:manipulation}
+.kitcard .kitpad:active,.kitcard .kitpad.hit{transform:translateY(1px);filter:brightness(1.25)}
+.kitcard .kitname{font:12px var(--f-title,inherit);letter-spacing:.1em;text-transform:uppercase}
+.kitcard select{width:100%}
+.sec .kitcard button.kitpad,.kitcard button.kitpad{background:radial-gradient(circle at 50% 40%,#ffd08a,#ff8a1e 75%)!important;color:#111!important;font:13px var(--f-led,monospace)!important;min-height:0;padding:0}
+.kitcard .ctl.slider{margin:0}
+@media (min-width:761px){.kitcard{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}.kitcard .kithead,.kitcard .ctl.select{grid-column:1/-1}}
 </style></head>
 <body>
 <script>
@@ -372,7 +391,7 @@ EM.mod = (function(){
   const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
     motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
   const MAC={}; for (let i=1;i<=8;i++) MAC['k'+i]='Knob '+i; for (let i=1;i<=4;i++) MAC['b'+i]='Button '+i;   // the Combinator's macros
-  const SEQ={}; for (let i=1;i<=4;i++){ SEQ['q'+i+'Note']=i+' · Note'; SEQ['q'+i+'Gate']=i+' · Gate'; SEQ['q'+i+'Mod']=i+' · Mod row'; } // from the cartesian sequencers (qNote, qGate… still work for sequencer 1)
+  const SEQ={}; const PLY={plKick:'Kick',plSnare:'Snare',plHat:'Hats',plClap:'Clap',plPerc:'Shaker & perc',plArp:'Arp note',plGate:'Arp gate',plChord:'Chord'}; for (let i=1;i<=4;i++){ SEQ['q'+i+'Note']=i+' · Note'; SEQ['q'+i+'Gate']=i+' · Gate'; SEQ['q'+i+'Mod']=i+' · Mod row'; } // from the cartesian sequencers (qNote, qGate… still work for sequencer 1)
   const TYPES={off:'Off',lfo:'LFO',random:'Random (smooth / stepped)',drift:'Drift (Perlin)',turing:'Turing machine',ball:'Bouncing ball',pendulum:'Pendulum',
     logistic:'Logistic map (chaos)',euclid:'Euclidean rhythm',prob:'Probability gate',cell:'Cellular automaton',env:'Envelope (rise / fall)',
     slew:'Slew (follow an input)',sh:'Sample & hold',gate:'Comparator (gate)',quant:'Quantizer (steps)',
@@ -400,10 +419,11 @@ EM.mod = (function(){
     for (const k in PIC) L.push([k,'Picture · '+PIC[k]]);
     for (let i=1;i<=N;i++) L.push(['m'+i,'Mod '+i]);
     for (const k in SEQ) L.push([k,'Sequencer · '+SEQ[k]]);
+    for (const k in PLY) L.push([k,'Players · '+PLY[k]]);
     for (const k in MAC) L.push([k,'Combinator · '+MAC[k]]);
     return L; }
   const options=o=>Object.fromEntries(list(o));
-  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:MAC[k]?'Combinator · '+MAC[k]:k;
+  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:PLY[k]?'Players · '+PLY[k]:MAC[k]?'Combinator · '+MAC[k]:k;
 
   const fresh=()=>({ph:0,ph2:0,v:0,tgt:0,y:0,vy:0,th:0,w:0,reg:0xA5,cells:0x0180,step:-1,x:.37,env:0,stage:0,inHi:false,n0:Math.random(),n1:Math.random(),r0:0,r1:0});
   let st=Array.from({length:N},fresh);
@@ -477,13 +497,13 @@ EM.mod = (function(){
     const rnd=EM.rnd||Math.random;
     for (const k in MAC){ const v=S.get('macro.'+k); A[k]=k[0]==='b'?(v?1:0):(+v||0); }
     for (let i=0;i<N;i++){ const g=S.get('mod.g'+(i+1))||DEF; if (st[i].type!==g.type){ st[i]=fresh(); st[i].type=g.type; } const v=clamp(run(g, st[i], A, dt, rnd, i)); out[i]=v; A['m'+(i+1)]=v; }
-    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; for (const k in MAC) F[k]=A[k]; }
+    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (const k in PLY) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; for (const k in MAC) F[k]=A[k]; }
     links(A);
     if (!off){ hi=(hi+1)%64; for (let i=0;i<N;i++) hist[i][hi]=out[i]; }
   }
   EM.loop.add('mod', step, {phase:14});
 
-  return { N, ratioLabel, MAC, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
+  return { N, ratioLabel, PLY, MAC, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
     reset(){ st=Array.from({length:N},fresh); out.fill(0); },
     link(key, l){ const L=Object.assign({}, S.raw('mod.links')); if (l) L[key]=l; else delete L[key]; S.set('mod.links', L); },
     linked:key=>(S.raw('mod.links')||{})[key] };
@@ -5247,9 +5267,9 @@ EM.fe = (function(){
   S.define('fe.withLoop',false,{label:'Starts with the loop'});
   S.define('fe.skip',[],{label:'Leave alone'});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',kit:'Drum kit',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^kit|^random-kit/,'kit'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx)|^random-(looks|modules|mapping)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -5976,6 +5996,7 @@ function drumStep(i,col,n,t){
   if (hat){ const open=s16%4===2&&hat>.7; playHat(t,hat,open); hit(col,n,0,3,t,.12,'#7cf2c8',true); midiNote(9,open?46:42,Math.round(hat*110),t,.05); }
 }
 function playKick(t,v,tune){
+  if (EM.kit&&EM.kit.play(0,t,v,A.ctx,A.bus.drum)) return;
   if (S.p['drum.kit'].startsWith('em-')) return emKick(t,v,tune);
   const ctx=A.ctx, kit=S.p['drum.kit'], o=ctx.createOscillator(), g=ctx.createGain();
   const f0=(kit==='boom'?110:kit==='tight'?190:150)*(.7+tune*.6), f1=(kit==='boom'?38:52)*(.8+tune*.4), len=kit==='boom'?.9:kit==='tight'?.22:.45;
@@ -5985,6 +6006,7 @@ function playKick(t,v,tune){
   if (kit==='tight'){ const c=ctx.createBufferSource(); c.buffer=A.noiseBuf; const cg=ctx.createGain(); cg.gain.setValueAtTime(v*.4,t); cg.gain.exponentialRampToValueAtTime(.001,t+.015); c.connect(cg).connect(A.bus.drum); c.start(t,Math.random()); c.stop(t+.03); }
 }
 function playSnare(t,v,tune){
+  if (EM.kit&&EM.kit.play(1,t,v,A.ctx,A.bus.drum)) return;
   if (S.p['drum.kit'].startsWith('em-')) return emSnare(t,v,tune);
   const ctx=A.ctx, kit=S.p['drum.kit'], len=kit==='tight'?.12:.22;
   const nz=ctx.createBufferSource(); nz.buffer=A.noiseBuf; const hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=900+tune*1400; const ng=ctx.createGain();
@@ -5993,6 +6015,7 @@ function playSnare(t,v,tune){
   og.gain.setValueAtTime(v*.5,t); og.gain.exponentialRampToValueAtTime(.001,t+.1); o.connect(og).connect(A.bus.drum); o.start(t); o.stop(t+.12);
 }
 function playHat(t,v,open){
+  if (EM.kit&&EM.kit.play(open?3:2,t,v,A.ctx,A.bus.drum)) return;
   if (S.p['drum.kit'].startsWith('em-')) return emHat(t,v,open);
   const ctx=A.ctx, len=open?.3:.045, nz=ctx.createBufferSource(); nz.buffer=A.noiseBuf;
   const hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=7000; const g=ctx.createGain();
@@ -6342,8 +6365,8 @@ return {
       if (seqOpen && !A) A=buildAudio(); if (A && !running){ const ct=A.ctx.currentTime; A.out.gain.cancelScheduledValues(ct); A.out.gain.setTargetAtTime(seqOpen?1:0,ct,.03); } },
     midi:(deg,oct)=>{ const b=baseMidi()+12*(oct||0); return degMidi(deg,b); },
     lead(m,vel,dur,tone){ if (!A) return; const t=A.ctx.currentTime+.01; arpNote(t,m,vel,(Math.random()-.5)*.3,tone,dur); midiNote(0,m,Math.round(vel*110),t,dur); },
-    pad(deg){ if (!A) return; chordTo(deg,A.ctx.currentTime+.01); },
-    drum(k,v){ if (!A) return; const t=A.ctx.currentTime+.01, tune=S.p['drum.tune']; if (k===0) playKick(t,v,tune); else if (k===1) playSnare(t,v,tune); else playHat(t,v,k===3); midiNote(9,[36,38,42,46][k],Math.round(v*120),t,.1); } },
+    pad(deg){ if (!A) return; chordTo(deg,A.ctx.currentTime+.01); }, get chord(){ return chordDeg; },
+    drum(k,v){ if (!A) return; const t=A.ctx.currentTime+.01, tune=S.p['drum.tune']; if (k>=4){ if (EM.kit) EM.kit.play(k,t,v,A.ctx,A.bus.drum); midiNote(9,EM.kit?EM.kit.MIDI[k]:39,Math.round(v*120),t,.1); return; } if (k===0) playKick(t,v,tune); else if (k===1) playSnare(t,v,tune); else playHat(t,v,k===3); midiNote(9,[36,38,42,46][k],Math.round(v*120),t,.1); } },
   /* for the Sampler's picture-played modes */
   pic:{ ZMG, AN, R, F, slice, hit:(...a)=>{ if (A) hit(...a); }, stepDur, get A(){ return A; }, get running(){ return running; }, midi:(ch,n,v,t,dur)=>midiNote(ch,n,v,t,dur),
     when(q){ const ct=A.ctx.currentTime; if (!q) return ct+.01; const d=stepDur(); let t=A.nextBase; while (t-d>ct+.01) t-=d; return t; }, get scanTB(){ return S.p.scan==='tb'; } },
@@ -6466,7 +6489,7 @@ EM.synthLoop = (function(){
       av.style.width=(avS*100).toFixed(0)+'%'; va.style.width=(vaS*100).toFixed(0)+'%'; },{phase:90,every:3});
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
-  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -7051,7 +7074,7 @@ EM.cart = (function(){
   const clockOpts=()=>Object.assign({},DIVS,...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none').map(([k,v])=>({[k]:'On '+v})));
   const SC={'minor':[0,2,3,5,7,8,10],'major':[0,2,4,5,7,9,11],'dorian':[0,2,3,5,7,9,10],'phrygian':[0,1,3,5,7,8,10],'lydian':[0,2,4,6,7,9,11],'mixolydian':[0,2,4,5,7,9,10],
     'harmonic minor':[0,2,3,5,7,8,11],'pentatonic minor':[0,3,5,7,10],'pentatonic major':[0,2,4,7,9],'hirajoshi':[0,2,3,7,8],'whole tone':[0,2,4,6,8,10],'chromatic':[0,1,2,3,4,5,6,7,8,9,10,11]};
-  const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], DRUMS=['Kick','Snare','Hat','Open hat'];
+  const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], DRUMS=['Kick','Snare','Hat','Open hat','Clap','Shaker','Perc 1','Perc 2'];
   const key=()=>{ const p=S.raw('synth.p')||{}; return {root:+(p.key??9), sc:SC[p.scale]||SC.minor, oct:+(p.octave||0)}; };
 
   function make(i){
@@ -7071,7 +7094,7 @@ EM.cart = (function(){
       if (tg==='lead'&&X){ X.lead(midiOf(s.n), .35+.65*lv, .08+dk*dk*1.6, tone); return; }
       if (tg==='pad'&&X){ X.pad(s.n+(+g('trans')||0)); return; }
       if (tg==='voice'&&EM.voice){ EM.voice.note(midiOf(s.n), .4+.6*lv*(.6+.4*(+s.m||0)), dk, tone); return; }
-      if (tg==='drums'&&X){ const d=s.d??0, v=(.45+.55*lv)*(.55+.45*(+s.m||0)); for (let k=0;k<4;k++) if (d&(1<<k)) X.drum(k, k===2?v*.8:v); return; }
+      if (tg==='drums'&&X){ const d=s.d??0, v=(.45+.55*lv)*(.55+.45*(+s.m||0)); for (let k=0;k<8;k++) if (d&(1<<k)) X.drum(k, k===2||k===5?v*.8:v); return; }
       const v=voice(); if (!v) return; const c=A.ctx, t=c.currentTime+.005;
       if (v.o.type!==g('wave')) v.o.type=g('wave');
       const f=440*Math.pow(2,(midiOf(s.n)-69)/12), gl=+g('glide'); if (gl>.01) v.o.frequency.setTargetAtTime(f,t,gl*.25); else v.o.frequency.setValueAtTime(f,t);
@@ -7122,6 +7145,7 @@ EM.cart = (function(){
   let taken='';
   function takeOver(){ if (!EM.AS||!EM.AS.seq) return; const w={lead:false,pad:false,drums:false};
     for (const q of seqs){ if (S.get(P(q.i,'on'))&&S.get(P(q.i,'show'))){ const t=S.get(P(q.i,'target')); if (t in w) w[t]=true; } }
+    if (EM.players) EM.players.wants(w);
     const k=JSON.stringify(w); if (k!==taken){ taken=k; EM.AS.seq.take(w); } }
   function step(now, dt){ takeOver(); const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (!A) return; for (const q of seqs) q.step(dt, A); }
   EM.loop.add('cart', step, {phase:13});
@@ -7220,7 +7244,7 @@ EM.voice = (function(){
     if (!node){ if (S.get('wcv.on')) ensure(); return; }
     EM.audio.send(node,{note:midi, vel:Math.max(.05,Math.min(1,vel)), dec:dec==null?S.get('wcv.decay'):(S.get('wcv.decay')*.5+dec*.5), tone:tone==null?S.get('wcv.tone'):(S.get('wcv.tone')*.5+tone*.5)});
   }
-  function playing(){ return EM.cart && EM.cart.seqs.some(q=>S.get(EM.cart.P(q.i,'on'))&&S.get(EM.cart.P(q.i,'show'))&&S.get(EM.cart.P(q.i,'target'))==='voice'); }
+  function playing(){ return (EM.players&&EM.players.playsVoice()) || EM.cart && EM.cart.seqs.some(q=>S.get(EM.cart.P(q.i,'on'))&&S.get(EM.cart.P(q.i,'show'))&&S.get(EM.cart.P(q.i,'target'))==='voice'); }
   function step(now){
     if (!node) return; const g=k=>S.get('wcv.'+k), on=g('on');
     const ratio=g('whole')?Math.max(.5,Math.round(g('ratio')*2)/2):g('ratio');
@@ -7256,6 +7280,130 @@ EM.voice = (function(){
     set('on',true);
   }
   return { ensure, note, randomize, readRow, WAVES, GATE, table, get node(){ return node; }, get strip(){ return strip; } };
+})();
+
+/* ---- synth/players.js ---- */
+/* Electric Mountain · synth/players.js — the Players (after Reason's Player devices), four units that play the rig:
+   Beat map: an XY pad morphs drum grooves, sparse to busy (X) and straight to broken (Y), on the synth drums.
+   Chords & arp: a chord progression in the rig's key, arpeggiated into the synth lead or the West coast voice
+   (the pad can follow the chords). Note echo: repeats each note in time, stepping its pitch and fading it.
+   Random tool: chance, velocity and pitch randomness on the players' notes.
+   Runs at loop phase 13 on the beat clock, so offline renders play the same parts from the top. State pl.*. */
+EM.players = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define('pl.'+p,v,m), g=p=>S.get('pl.'+p);
+  const RATES={'0.25':'1/16','0.1667':'1/16 triplet','0.5':'1/8','0.3333':'1/8 triplet','0.75':'Dotted 1/8','1':'1/4'};
+  const ETIMES={'0.25':'1/16','0.5':'1/8','0.75':'Dotted 1/8','0.3333':'1/8 triplet','1':'1 beat','1.5':'Dotted 1/4','2':'2 beats'};
+  const PROGS={follow:'Follow the synth\'s chords','0,5,2,6':'i · VI · III · VII','0,3,4,0':'i · iv · v · i','0,6,5,6':'i · VII · VI · VII','1,4,0,5':'ii · V · I · vi',
+    '0,2,6,3':'i · III · VII · iv','0,0,3,3':'i · i · iv · iv','0':'One chord (drone)',signal:'Follow a signal',random:'Random'};
+  const CHORDS={triad:[0,2,4],seventh:[0,2,4,6],ninth:[0,2,4,6,8],sus2:[0,1,4],sus4:[0,3,4],power:[0,4,7],quartal:[0,3,6],cluster:[0,1,2]};
+  const CNAMES={triad:'Triad',seventh:'7th',ninth:'9th',sus2:'Sus 2',sus4:'Sus 4',power:'Power (root + 5th)',quartal:'Fourths',cluster:'Cluster'};
+  const PATS={up:'Up',down:'Down',updown:'Up and down',converge:'Outside in',pedal:'Root pedal',random:'Random',chord:'Chord (all together)'};
+  const TGTS={lead:'Synth lead',voice:'West coast voice'};
+  // Beat map: two grooves per drum (straight, broken), 16 steps, 0-9 = how important the hit is
+  // rows: kick, snare, hat, open hat, clap, shaker, perc 1, perc 2 (the drum kit's slots)
+  const MAPS={ straight:['9002005070030040','0000900200109013','7363736373637363','0030004000300050','0000700000007000','5363536353635363','0000003000400030','0000000500000006'],
+               broken:  ['9030070000802050','0000900203009040','6363563663365363','0005000003000060','0000700000060070','5253524352535243','0300004000300020','0002000300000030'] };
+  const M=k=>MAPS[k].map(s=>[...s].map(c=>+c/9));
+  const MS=M('straight'), MB=M('broken');
+
+  D('bm.on',false,{label:'Beat map on'}); D('bm.x',.45,{min:0,max:1,step:.01,label:'Sparse → busy'}); D('bm.y',.2,{min:0,max:1,step:.01,label:'Straight → broken'});
+  D('bm.chaos',.1,{min:0,max:1,step:.01,label:'Chaos'}); D('bm.swing',0,{min:0,max:.7,step:.01,label:'Swing'}); D('bm.fill',.4,{min:0,max:1,step:.01,label:'Fills (every 4th bar)'});
+  D('bm.extra',.5,{min:0,max:1,step:.01,label:'Claps, shakers & perc'}); D('bm.level',.85,{min:0,max:1,step:.01,label:'Level'});
+  D('arp.on',false,{label:'Chords & arp on'}); D('arp.prog','0,5,2,6',{label:'Chords',options:PROGS}); D('arp.src','m1',{label:'Signal'}); D('arp.bars','1',{label:'Chord length',options:{'0.5':'2 beats','1':'1 bar','2':'2 bars','4':'4 bars'}});
+  D('arp.chord','seventh',{label:'Chord',options:CNAMES}); D('arp.pat','up',{label:'Pattern',options:PATS}); D('arp.rate','0.25',{label:'Rate',options:RATES});
+  D('arp.oct',2,{min:1,max:4,step:1,label:'Octaves'}); D('arp.base',0,{min:-2,max:2,step:1,label:'Octave'}); D('arp.gate',.4,{min:.05,max:1,step:.01,label:'Note length'});
+  D('arp.tone',.55,{min:0,max:1,step:.01,label:'Tone'}); D('arp.level',.8,{min:0,max:1,step:.01,label:'Level'}); D('arp.target','lead',{label:'Plays',options:TGTS}); D('arp.pad',false,{label:'Pad follows the chords'});
+  D('echo.on',false,{label:'Note echo on'}); D('echo.n',3,{min:1,max:8,step:1,label:'Repeats'}); D('echo.time','0.75',{label:'Time',options:ETIMES});
+  D('echo.pitch',0,{min:-12,max:12,step:1,label:'Pitch step (semitones)'}); D('echo.fade',.35,{min:0,max:1,step:.01,label:'Fade'}); D('echo.drums',false,{label:'Echo the drums too'});
+  D('rt.on',false,{label:'Random tool on'}); D('rt.chance',.85,{min:0,max:1,step:.01,label:'Notes that play'}); D('rt.vel',.3,{min:0,max:1,step:.01,label:'Velocity randomness'});
+  D('rt.pitch',.15,{min:0,max:1,step:.01,label:'Pitch jumps'}); D('rt.range',2,{min:1,max:7,step:1,label:'Jump range (scale steps)'}); D('rt.drums',true,{label:'Drums too'});
+
+  const ST0={T:0, p16:0, s:-1, next:0, ap:0, ai:0, chord:0, cbar:-1, notes:[], lastDrums:[0,0,0,0,0,0,0,0], hits:[0,0,0,0,0,0,0,0], arpN:0, arpG:0, fired:0, nfire:0};
+  const st=Object.assign({},ST0); let Q=[], save=null; const rnd=()=>(EM.rnd||Math.random)();
+  const X=()=>EM.AS&&EM.AS.seq, key=()=>EM.cart?EM.cart.key():{root:9,sc:[0,2,3,5,7,8,10],oct:0};
+  const midiOf=d=>{ const k=key(), L=k.sc.length, o=Math.floor(d/L); return 48+k.root+12*(k.oct+(+g('arp.base')||0))+12*o+k.sc[((d%L)+L)%L]; };
+  const beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000;
+
+  /* what each unit wants from the audio synth: the cartesian sequencers ask, and so do the players */
+  function wants(w){ if (g('bm.on')) w.drums=true; if (g('arp.on')&&g('arp.target')==='lead') w.lead=true; if (g('arp.on')&&g('arp.pad')) w.pad=true; }
+  const playsVoice=()=>!!(g('arp.on')&&g('arp.target')==='voice');
+
+  /* the sound: drums on the synth kit, notes on the lead or the voice */
+  function sound(n){ const A=EM.audio; if (!A.ctx||!A.playable()) return; const x=X();
+    if (n.drum!=null){ if (x) x.drum(n.drum, Math.min(1,n.vel)); return; }
+    const m=Math.max(24,Math.min(108,Math.round(n.midi))), dur=n.dur||.2, tone=+g('arp.tone');
+    if (g('arp.target')==='voice'&&EM.voice) EM.voice.note(m, n.vel, Math.min(1,dur*1.5), tone); else if (x) x.lead(m, n.vel, dur, tone); }
+  /* every note goes through the random tool, then plays, then echoes */
+  function out(n){
+    const isD=n.drum!=null;
+    if (g('rt.on') && (!isD||g('rt.drums'))){
+      if (rnd()>+g('rt.chance')) return;
+      n.vel*=1-(+g('rt.vel'))*rnd();
+      if (!isD && rnd()<+g('rt.pitch')){ const r=1+Math.floor(rnd()*(+g('rt.range'))); n.deg+=rnd()<.5?-r:r; n.midi=midiOf(n.deg); } }
+    sound(n); if (isD) st.hits[n.drum]=1; else { st.arpN=Math.max(0,Math.min(1,(n.midi-36)/60)); st.arpG=1; }
+    if (g('echo.on') && (!isD||g('echo.drums'))){ const dt=parseFloat(g('echo.time'))*beatS(), f=1-(+g('echo.fade'))*.85, ps=+g('echo.pitch');
+      for (let r=1;r<=g('echo.n');r++){ const vel=n.vel*Math.pow(f,r); if (vel<.04) break; Q.push({at:st.T+r*dt, n:Object.assign({},n,{vel, midi:n.midi+ps*r})}); } }
+  }
+  /* Beat map: mix the two grooves by Y, keep the hits above the X threshold, chaos nudges, fills on bar 4 */
+  function groove(s, bar, live){ const x=+g('bm.x'), y=+g('bm.y'), ch=+g('bm.chaos'), fill=bar%4===3&&s>=8?+g('bm.fill'):0, R=live?rnd:()=>.5, res=[];
+    const ex=+g('bm.extra');
+    for (let k=0;k<8;k++){ let v=MS[k][s]*(1-y)+MB[k][s]*y; if ((k===1||k===2||k===6) && fill) v=Math.max(v, (s%2?.35:.55)*fill+(k===1?.15*fill:0));
+      if (ch) v+=(R()-.5)*ch*.7; const dens=k>=4?(ex<.02?0:(.12+.88*x)*(.4+ex*.75)):(.12+.88*x)*(k===2?1.05:1), th=1-dens; res.push(dens>0&&v>th&&v>.02?Math.min(1,.45+.55*v):0); }
+    return res; }
+  /* Chords: the progression's degree for this bar */
+  function chordDeg(ci){ const pr=g('arp.prog');
+    if (pr==='follow'){ const x=X(); return x&&x.chord!=null?x.chord:0; }
+    if (pr==='signal'){ const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A)||{}; return Math.min(6,Math.floor((+A[g('arp.src')]||0)*7)); }
+    if (pr==='random') return Math.floor(rnd()*7);
+    const L=pr.split(',').map(Number); return L[ci%L.length]; }
+  function chordNotes(deg){ const c=CHORDS[g('arp.chord')]||CHORDS.triad, o=Math.max(1,g('arp.oct')|0), L=key().sc.length, N=[];
+    for (let k=0;k<o;k++) for (const d of c) N.push(deg+d+k*L); return N; }
+  function arpStep(){ const N=st.notes; if (!N.length) return; const pat=g('arp.pat'), n=N.length, i=st.ai++, lv=.35+.65*(+g('arp.level')), dur=+g('arp.gate')*parseFloat(g('arp.rate'))*beatS()*1.6;
+    let list;
+    if (pat==='chord') list=N.slice(0,Math.min(n,5));
+    else { let d;
+      if (pat==='down') d=N[n-1-i%n]; else if (pat==='updown'){ const c=Math.max(1,2*n-2), j=i%c; d=N[j<n?j:c-j]; }
+      else if (pat==='converge'){ const j=i%n, h=j>>1; d=j%2?N[n-1-h]:N[h]; } else if (pat==='pedal') d=i%2?N[1+((i>>1)%Math.max(1,n-1))]||N[0]:N[0];
+      else if (pat==='random') d=N[Math.floor(rnd()*n)]; else d=N[i%n];
+      list=[d]; }
+    list.forEach((d,j)=>out({deg:d, midi:midiOf(d), vel:lv*(j?.75:1)*(i%4===0?1:.85), dur})); }
+
+  function step(now, dt){
+    st.T+=dt; for (let k=0;k<8;k++) st.hits[k]*=Math.exp(-dt/.08); st.arpG*=Math.exp(-dt/.12);
+    if (Q.length){ const due=Q.filter(e=>e.at<=st.T); if (due.length){ Q=Q.filter(e=>e.at>st.T); due.forEach(e=>sound(e.n)); due.forEach(e=>{ if (e.n.drum!=null) st.hits[e.n.drum]=Math.max(st.hits[e.n.drum],e.n.vel*.8); }); } }
+    const bmOn=g('bm.on'), arOn=g('arp.on'), A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A);
+    if (!bmOn&&!arOn){ st.p16=0; st.s=-1; st.next=0; st.ap=0; st.cbar=-1; }
+    else {
+      const bs=beatS(); st.p16+=dt/(bs/4);
+      while (st.p16>=st.next){ st.s++; const s=st.s%16, bar=Math.floor(st.s/16);
+        const c16=Math.max(1,Math.round((parseFloat(g('arp.bars'))||1)*16));
+        if (arOn && (st.s%c16===0 || st.cbar<0)){ const ci=Math.floor(st.s/c16), deg=chordDeg(ci); st.cbar=ci;
+          if (deg!==st.chord||!st.notes.length){ st.chord=deg; st.notes=chordNotes(deg); if (g('arp.pad')&&X()) X().pad(deg); } else st.notes=chordNotes(deg); }
+        if (bmOn){ const hits=groove(s,bar,true); st.lastDrums=hits; const lv=+g('bm.level'); hits.forEach((v,k)=>{ if (v) out({drum:k, vel:v*(.3+.7*lv)}); }); }
+        st.nfire++;
+        const nx=st.s+1; st.next=nx+(nx%2?(+g('bm.swing'))*.66:0); }
+      if (arOn){ const r=parseFloat(g('arp.rate'))||.25; st.ap+=dt/(bs*r); while (st.ap>=1){ st.ap-=1; arpStep(); } }
+    }
+    if (A){ A.plKick=st.hits[0]; A.plSnare=st.hits[1]; A.plHat=Math.max(st.hits[2],st.hits[3]); A.plClap=st.hits[4]; A.plPerc=Math.max(st.hits[5],st.hits[6],st.hits[7]); A.plArp=st.arpN; A.plGate=st.arpG; A.plChord=((st.chord%7)+7)%7/6; }
+  }
+  EM.loop.add('players', step, {phase:13});
+  for (const p of ['arp.chord','arp.oct','arp.base']) S.on('pl.'+p,()=>{ st.notes=chordNotes(st.chord); });
+  EM.audio.offlineHook({ enter(){ save={st:JSON.parse(JSON.stringify(st)),Q}; Object.assign(st,JSON.parse(JSON.stringify(ST0))); Q=[]; },
+    exit(){ if (!save) return; Object.assign(st,save.st); Q=save.Q; save=null; } });
+
+  /* 🎲 per unit, and all of them */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b,d=2)=>+(a+Math.random()*(b-a)).toFixed(d), set=(p,v)=>S.set('pl.'+p,v);
+  const rand={
+    bm(){ set('bm.x',R(.2,.85)); set('bm.y',Math.random()<.5?R(0,.35):R(.4,1)); set('bm.chaos',R(0,.35)); set('bm.swing',Math.random()<.5?0:R(.1,.5)); set('bm.fill',R(.1,.8)); set('bm.extra',Math.random()<.2?0:R(.2,.8)); set('bm.on',true); },
+    arp(){ set('arp.prog',pick(Object.keys(PROGS).filter(k=>k!=='signal'||Math.random()<.4))); set('arp.chord',pick(Object.keys(CHORDS))); set('arp.pat',pick(Object.keys(PATS)));
+      set('arp.rate',pick(['0.25','0.25','0.5','0.1667','0.3333','0.75'])); set('arp.bars',pick(['1','1','2','0.5','4'])); set('arp.oct',1+Math.floor(Math.random()*3)); set('arp.base',pick([-1,0,0,1]));
+      set('arp.gate',R(.15,.9)); set('arp.tone',R(.3,.85)); set('arp.target',Math.random()<.3?'voice':'lead'); set('arp.pad',Math.random()<.45); set('arp.src',pick(['m1','m2','bright','hue','bass']));
+      if (g('arp.target')==='voice') S.set('wcv.on',true); set('arp.on',true); },
+    echo(){ set('echo.n',1+Math.floor(Math.random()*5)); set('echo.time',pick(Object.keys(ETIMES))); set('echo.pitch',pick([0,0,0,12,-12,7,5,-5,2])); set('echo.fade',R(.15,.7)); set('echo.drums',Math.random()<.2); set('echo.on',true); },
+    rt(){ set('rt.chance',R(.55,.95)); set('rt.vel',R(.1,.6)); set('rt.pitch',R(0,.4)); set('rt.range',1+Math.floor(Math.random()*4)); set('rt.drums',Math.random()<.6); set('rt.on',true); } };
+  function randomize(){ rand.bm(); rand.arp(); if (Math.random()<.6) rand.echo(); else set('echo.on',false); if (Math.random()<.6) rand.rt(); else set('rt.on',false); }
+  const anyOn=()=>g('bm.on')||g('arp.on');
+  return { wants, playsVoice, randomize, rand, anyOn, groove, chordNotes, midiOf, st, MAPS, PROGS, CHORDS, get queue(){ return Q.length; } };
 })();
 
 /* ---- audio/spectral.js ---- */
@@ -7411,6 +7559,162 @@ EM.duck = (function(){
     fill(); EM.loop.add('ui-duck',()=>{ if (!root.isConnected||root.closest('[hidden]')) return; fill(); meter.style.width=Math.round(env*120)+'px'; },{phase:90,every:4});
     const con=pane.querySelector('[data-sec="console"]'); if (con) con.after(root); else pane.append(root); return root; };
   return api;
+})();
+
+/* ---- audio/kit.js ---- */
+/* Electric Mountain · audio/kit.js — the drum kit builder: eight slots (kick, snare, hat, open hat, clap, shaker,
+   two extra percussion) and a library of synthesized drums from many styles (808/909 boxes, glitch, funk & soul,
+   jazz brushes and rides, punk & hardcore, arena rock, hip hop, lo-fi, Latin hand drums...). Load a whole kit, then
+   swap any slot for a sound from another kit, tune it, shorten it. Every drum player (the loop's score, the
+   cartesian sequencers, Beat map) plays through it; 'Rig drums' keeps the loop's own sound. Built from oscillators
+   and noise in whatever context the rig runs in, so renders sound the same. State kit.<slot> = {m,tune,dec,lvl}. */
+EM.kit = (function(){
+  const S=EM.state;
+  const SLOTS=['kick','snare','hat','open','clap','shaker','perc1','perc2'];
+  const SLABEL={kick:'Kick',snare:'Snare',hat:'Hat',open:'Open hat',clap:'Clap',shaker:'Shaker',perc1:'Perc 1',perc2:'Perc 2'};
+  const MIDI=[36,38,42,46,39,70,45,56];
+  /* ---- building blocks ---- */
+  const cache=new WeakMap();
+  function bufs(c){ let b=cache.get(c); if (b) return b; const n=c.sampleRate, nb=c.createBuffer(1,n,n), d=nb.getChannelData(0); for (let i=0;i<n;i++) d[i]=Math.random()*2-1;
+    const mk=f=>{ const cu=new Float32Array(1024); for (let i=0;i<1024;i++) cu[i]=f(i/511.5-1); return cu; };
+    b={noise:nb, drive:mk(x=>Math.tanh(x*4)), hard:mk(x=>Math.max(-.7,Math.min(.7,x*3))), crush:mk(x=>Math.round(x*5)/5)}; cache.set(c,b); return b; }
+  function env(c,t,v,a,dec){ const g=c.createGain(); g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(v,t+a); g.gain.exponentialRampToValueAtTime(.0005,t+a+dec); return g; }
+  function osc(c,t,type,f0,f1,pt,len){ const o=c.createOscillator(); o.type=type; o.frequency.setValueAtTime(f0,t); if (f1&&f1!==f0) o.frequency.exponentialRampToValueAtTime(f1,t+pt); o.start(t); o.stop(t+len+.05); return o; }
+  function noise(c,t,len){ const s=c.createBufferSource(); s.buffer=bufs(c).noise; s.loop=true; s.start(t,Math.random()*.5); s.stop(t+len+.05); return s; }
+  function filt(c,type,f,q=.7){ const b=c.createBiquadFilter(); b.type=type; b.frequency.value=Math.min(18000,f); b.Q.value=q; return b; }
+  function shape(c,k){ const w=c.createWaveShaper(); w.curve=bufs(c)[k]; return w; }
+  const chain=(...n)=>{ for (let i=0;i<n.length-1;i++) n[i].connect(n[i+1]); return n[n.length-1]; };
+  /* recipes: p = {tune multiplier, dec multiplier}; each returns nothing, connects to d */
+  function kick(c,d,t,v,p,o){ const len=o.dec*p.d, f0=o.f0*p.t, f1=o.f1*p.t, g=env(c,t,v*(o.amp||1),.002,len), out=o.drive?shape(c,o.drive):null;
+    const s=osc(c,t,o.wave||'sine',f0,f1,o.pt||.08,len); out?chain(s,out,g,d):chain(s,g,d);
+    if (o.click){ chain(noise(c,t,.02),filt(c,'highpass',o.clickF||3000),env(c,t,v*o.click,.001,.015),d); }
+    if (o.knock){ chain(osc(c,t,'triangle',o.knock*p.t,o.knock*.7*p.t,.03,.06),env(c,t,v*.5,.001,.05),d); }
+    if (o.sub){ chain(osc(c,t,'sine',o.f1*p.t*.5,null,0,len*1.4),env(c,t,v*o.sub,.01,len*1.4),d); } }
+  function snare(c,d,t,v,p,o){ const nd=(o.nd||.18)*p.d, td=(o.td||.08)*p.d;
+    if (o.tone) chain(osc(c,t,o.tw||'triangle',o.tone*p.t,o.tone*.75*p.t,.06,td),env(c,t,v*(o.ta??.5),.001,td),d);
+    if (o.tone2) chain(osc(c,t,'sine',o.tone2*p.t,o.tone2*.8*p.t,.05,td),env(c,t,v*.35,.001,td),d);
+    const n=noise(c,t,nd+(o.gate||0)), f=filt(c,o.nt||'highpass',(o.nf||1200)*p.t,o.nq||.7), g=o.gate?c.createGain():env(c,t,v*(o.na??.7),o.na2||.001,nd);
+    if (o.gate){ g.gain.setValueAtTime(v*.6,t); g.gain.linearRampToValueAtTime(v*.45,t+o.gate); g.gain.linearRampToValueAtTime(0,t+o.gate+.012); }
+    const sh=o.drive?shape(c,o.drive):null; sh?chain(n,f,sh,g,d):chain(n,f,g,d); }
+  function metal(c,d,t,v,p,o){ const len=o.dec*p.d, hp=filt(c,'highpass',(o.hp||7000)*Math.sqrt(p.t)), bp=filt(c,'bandpass',(o.bp||10000)*Math.sqrt(p.t),o.q||.8), g=env(c,t,v*(o.amp||.35),o.a||.001,len);
+    chain(bp,hp,g,d); const R=[2,3,4.16,5.43,6.79,8.21];
+    if (o.osc!==false) for (const r of R){ const s=osc(c,t,'square',(o.f||40)*r*p.t,null,0,len); s.connect(bp); }
+    if (o.nz) { const n=noise(c,t,len), ng=c.createGain(); ng.gain.value=o.nz; chain(n,ng,bp); }
+    if (o.crush){ const sh=shape(c,'crush'); hp.disconnect(); chain(hp,sh,g); } }
+  function clap(c,d,t,v,p,o){ const b=o.b||4, sp=(o.sp||.011), f=(o.f||1100)*p.t;
+    for (let i=0;i<b;i++){ const ti=t+i*sp*(1+(o.jit?Math.random()*o.jit:0)), last=i===b-1, len=(last?(o.tail||.16):.012)*(last?p.d:1);
+      chain(noise(c,ti,len),filt(c,'bandpass',f*(o.wide?(.8+Math.random()*.5):1),o.q||1.4),env(c,ti,v*(last?.8:.6),.001,len),d); } }
+  function shaker(c,d,t,v,p,o){ const len=(o.dec||.09)*p.d; chain(noise(c,t,len+o.a),filt(c,'highpass',(o.hp||5000)*p.t),filt(c,'lowpass',o.lp||14000),env(c,t,v*(o.amp||.4),o.a||.02,len),d);
+    if (o.jingle) metal(c,d,t,v*.6,p,{dec:len*1.6,f:o.jingle,hp:6000,bp:9000,amp:.25}); }
+  function tone(c,d,t,v,p,o){ const len=(o.dec||.25)*p.d, f0=o.f0*p.t, f1=(o.f1||o.f0)*p.t, g=env(c,t,v*(o.amp||.7),o.a||.002,len);
+    const s=osc(c,t,o.wave||'sine',f0,f1,o.pt||len*.6,len); if (o.bp){ chain(s,filt(c,'bandpass',o.bp*p.t,o.q||3),g,d); } else chain(s,g,d);
+    if (o.f2){ chain(osc(c,t,o.wave||'sine',o.f2*p.t,null,0,len),o.bp?filt(c,'bandpass',o.bp*p.t,o.q||3):c.createGain(),env(c,t,v*(o.amp||.7)*.8,o.a||.002,len),d); }
+    if (o.slap) chain(noise(c,t,.03),filt(c,'bandpass',o.slap*p.t,1.5),env(c,t,v*.5,.001,.025),d);
+    if (o.fm){ const m=c.createOscillator(), mg=c.createGain(); m.frequency.value=f0*o.fm; mg.gain.setValueAtTime(f0*2,t); mg.gain.exponentialRampToValueAtTime(1,t+len); m.connect(mg).connect(s.frequency); m.start(t); m.stop(t+len+.05); } }
+  const stut=(fn,n,gap)=>(c,d,t,v,p)=>{ for (let i=0;i<n;i++) fn(c,d,t+i*gap,v*(1-i*.22),{t:p.t*(1+i*.12),d:p.d*.5}); };
+  function crushed(c,d,fn){ const sh=shape(c,'crush'), lp=filt(c,'lowpass',6000); chain(sh,lp,d); return sh; }
+  /* ---- the library: id -> [label, group, play(c,d,t,v,p)] ---- */
+  const L={
+    rig:['Rig drums (the loop\'s own)','Rig',null],
+    // kicks
+    k808:['808 boom','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:140,f1:46,pt:.09,dec:.9})],
+    k909:['909 punch','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:230,f1:54,pt:.05,dec:.38,click:.35,drive:'drive',amp:.85})],
+    kfunk:['Funk & soul, dead and round','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:120,f1:62,pt:.04,dec:.17,knock:180,click:.12,clickF:1500})],
+    kjazz:['Jazz, open bass drum','Kick',(c,d,t,v,p)=>kick(c,d,t,v*.8,p,{f0:95,f1:68,pt:.06,dec:.5,wave:'triangle',click:.06,clickF:900})],
+    kpunk:['Punk & hardcore, beater','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:170,f1:58,pt:.035,dec:.2,click:.55,clickF:2500,knock:130,drive:'hard',amp:.8})],
+    karena:['Arena rock, huge','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:150,f1:48,pt:.07,dec:.6,click:.3,clickF:2000,drive:'drive',sub:.5,amp:.9})],
+    kglitch:['Glitch, crushed blip','Kick',(c,d,t,v,p)=>{ const sh=crushed(c,d); kick(c,sh,t,v,p,{f0:300,f1:40,pt:.03,dec:.15,wave:'square',amp:.5}); }],
+    khiphop:['Boom bap, dusty','Kick',(c,d,t,v,p)=>{ const lp=filt(c,'lowpass',2500); lp.connect(d); kick(c,lp,t,v,p,{f0:160,f1:50,pt:.06,dec:.35,knock:110,click:.18,clickF:1200,drive:'drive'}); }],
+    ksub:['Sub drop','Kick',(c,d,t,v,p)=>kick(c,d,t,v,p,{f0:70,f1:34,pt:.25,dec:1.6,amp:.95})],
+    // snares
+    s808:['808 snare','Snare',(c,d,t,v,p)=>snare(c,d,t,v,p,{tone:185,tone2:330,ta:.45,nf:2000,nd:.15,na:.55})],
+    s909:['909 snare','Snare',(c,d,t,v,p)=>snare(c,d,t,v,p,{tone:200,ta:.55,nf:1800,nd:.22,na:.8,drive:'drive'})],
+    sfunk:['Funk & soul crack','Snare',(c,d,t,v,p)=>snare(c,d,t,v,p,{tone:260,tw:'sine',ta:.5,td:.05,nt:'bandpass',nf:2400,nq:.9,nd:.11,na:.9})],
+    sbrush:['Jazz brush','Snare',(c,d,t,v,p)=>snare(c,d,t,v*.8,p,{nt:'bandpass',nf:3500,nq:.6,nd:.32,na:.45,na2:.04,tone:0})],
+    spunk:['Punk & hardcore, cranked','Snare',(c,d,t,v,p)=>snare(c,d,t,v,p,{tone:220,ta:.6,nf:1500,nd:.2,na:.95,drive:'hard'})],
+    sarena:['Arena rock, gated','Snare',(c,d,t,v,p)=>snare(c,d,t,v,p,{tone:180,tone2:280,ta:.6,td:.12,nf:900,gate:.32*p.d,drive:'drive'})],
+    sglitch:['Glitch stutter','Snare',stut((c,d,t,v,p)=>snare(c,d,t,v,p,{tone:300,tw:'square',ta:.3,nf:3000,nd:.04,na:.7}),3,.028)],
+    srim:['Rimshot','Snare',(c,d,t,v,p)=>{ tone(c,d,t,v,p,{f0:1700,dec:.04,wave:'triangle',amp:.6,bp:1700,q:6}); snare(c,d,t,v*.5,p,{nf:4000,nd:.03,na:.6}); }],
+    slofi:['Lo-fi, vinyl snare','Snare',(c,d,t,v,p)=>{ const lp=filt(c,'lowpass',3200); lp.connect(d); snare(c,lp,t,v,p,{tone:190,ta:.45,nf:1100,nd:.17,na:.7,drive:'drive'}); }],
+    // closed hats
+    h808:['808 hat','Hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.05})],
+    h909:['909 hat','Hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.06,osc:false,nz:1,bp:9000,amp:.4})],
+    hfunk:['Tight funk hat','Hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.035,f:46,nz:.4,amp:.4})],
+    hjazz:['Jazz hi-hat chick','Hat',(c,d,t,v,p)=>metal(c,d,t,v*.8,p,{dec:.07,f:34,hp:4500,bp:7000,a:.006,amp:.3})],
+    hpunk:['Trashy hat','Hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.09,nz:1.2,bp:6000,q:.5,amp:.45})],
+    hglitch:['Glitch tick','Hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.012,crush:true,amp:.5})],
+    // open / cymbals
+    o808:['808 open hat','Open hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.35})],
+    o909:['909 open hat','Open hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.3,osc:false,nz:1,bp:8500,amp:.4})],
+    ride:['Jazz ride','Open hat',(c,d,t,v,p)=>{ metal(c,d,t,v*.7,p,{dec:1.4,f:52,hp:3000,bp:5200,q:1.2,amp:.25}); tone(c,d,t,v*.15,p,{f0:2400,f2:3600,dec:.9,amp:.4}); }],
+    crash:['Crash','Open hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:1.5,nz:1.3,hp:3500,bp:6000,q:.4,amp:.45,a:.004})],
+    china:['China / trash crash','Open hat',(c,d,t,v,p)=>{ const sh=shape(c,'hard'); sh.connect(d); metal(c,sh,t,v*.7,p,{dec:1.1,nz:1,hp:2500,bp:4000,q:.6,amp:.4}); }],
+    oglitch:['Glitch reverse swell','Open hat',(c,d,t,v,p)=>metal(c,d,t,v,p,{dec:.05,a:.18*p.d,nz:1,crush:true,amp:.4})],
+    // claps
+    c808:['808 clap','Clap',(c,d,t,v,p)=>clap(c,d,t,v,p,{b:4,f:1000,tail:.2})],
+    c909:['909 clap','Clap',(c,d,t,v,p)=>clap(c,d,t,v,p,{b:4,f:1300,sp:.009,tail:.15,q:1.1})],
+    gospel:['Soul hand claps (group)','Clap',(c,d,t,v,p)=>clap(c,d,t,v,p,{b:7,f:1100,sp:.007,jit:1.5,wide:true,tail:.2,q:.9})],
+    snap:['Finger snap','Clap',(c,d,t,v,p)=>clap(c,d,t,v,p,{b:2,f:2600,sp:.004,tail:.05,q:2.5})],
+    cglitch:['Glitch clap','Clap',(c,d,t,v,p)=>{ const sh=crushed(c,d); clap(c,sh,t,v,p,{b:6,f:1600,sp:.018,tail:.06,q:2}); }],
+    stomp:['Stomp & clap','Clap',(c,d,t,v,p)=>{ kick(c,d,t,v*.6,p,{f0:110,f1:60,pt:.04,dec:.12,click:.2,clickF:800}); clap(c,d,t+.004,v,p,{b:5,f:1000,sp:.008,jit:1,wide:true,tail:.18}); }],
+    // shakers
+    shaker:['Shaker','Shaker',(c,d,t,v,p)=>shaker(c,d,t,v,p,{a:.025,dec:.08})],
+    tamb:['Tambourine','Shaker',(c,d,t,v,p)=>shaker(c,d,t,v,p,{a:.004,dec:.12,jingle:62,hp:6000})],
+    cabasa:['Cabasa','Shaker',(c,d,t,v,p)=>shaker(c,d,t,v,p,{a:.008,dec:.05,hp:8000,amp:.35})],
+    maracas:['Maracas','Shaker',(c,d,t,v,p)=>shaker(c,d,t,v,p,{a:.012,dec:.045,hp:4000,lp:9000,amp:.45})],
+    vinyl:['Vinyl crackle','Shaker',(c,d,t,v,p)=>{ for (let i=0;i<5;i++) shaker(c,d,t+Math.random()*.06,v*Math.random(),p,{a:.001,dec:.006,hp:2000,amp:.6}); }],
+    // percussion
+    tomlo:['Low tom','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:110,f1:80,dec:.45,slap:900})],
+    tommid:['Mid tom','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:160,f1:120,dec:.35,slap:1100})],
+    tomhi:['High tom','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:230,f1:170,dec:.28,slap:1400})],
+    conga:['Conga','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:330,f1:290,dec:.22,slap:2000,amp:.6})],
+    bongo:['Bongo','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:480,f1:420,dec:.12,slap:2600,amp:.55})],
+    cowbell:['Cowbell','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:540,f2:800,dec:.25,wave:'square',bp:700,q:2.5,amp:.35})],
+    clave:['Clave','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:2500,dec:.05,amp:.5})],
+    wood:['Woodblock','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:1100,f1:900,dec:.06,wave:'triangle',bp:1100,q:4,amp:.8})],
+    tri:['Triangle','Perc',(c,d,t,v,p)=>tone(c,d,t,v*.4,p,{f0:4200,dec:1.2,fm:2.76,amp:.35})],
+    agogo:['Agogo bell','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:900,dec:.3,fm:1.41,amp:.35})],
+    zap:['Glitch zap','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:3200,f1:90,pt:.12,dec:.14,wave:'sawtooth',bp:1800,q:1,amp:.5})],
+    bit:['Bit blip','Perc',(c,d,t,v,p)=>{ const sh=crushed(c,d); tone(c,sh,t,v,p,{f0:880,f1:1760,pt:.02,dec:.06,wave:'square',amp:.35}); }],
+    laser:['Laser drop','Perc',(c,d,t,v,p)=>tone(c,d,t,v,p,{f0:1800,f1:120,pt:.3,dec:.32,wave:'square',bp:900,q:2,amp:.35})],
+  };
+  const KITS={
+    'Rig drums':{kick:'rig',snare:'rig',hat:'rig',open:'rig',clap:'c909',shaker:'shaker',perc1:'tommid',perc2:'cowbell'},
+    '808 box':{kick:'k808',snare:'s808',hat:'h808',open:'o808',clap:'c808',shaker:'maracas',perc1:'conga',perc2:'cowbell'},
+    '909 house':{kick:'k909',snare:'s909',hat:'h909',open:'o909',clap:'c909',shaker:'tamb',perc1:'tomlo',perc2:'clave'},
+    'Glitch':{kick:'kglitch',snare:'sglitch',hat:'hglitch',open:'oglitch',clap:'cglitch',shaker:'vinyl',perc1:'zap',perc2:'bit'},
+    'Funk & soul':{kick:'kfunk',snare:'sfunk',hat:'hfunk',open:'o909',clap:'gospel',shaker:'tamb',perc1:'conga',perc2:'bongo'},
+    'Jazz':{kick:'kjazz',snare:'sbrush',hat:'hjazz',open:'ride',clap:'snap',shaker:'cabasa',perc1:'tomlo',perc2:'srim'},
+    'Punk & hardcore':{kick:'kpunk',snare:'spunk',hat:'hpunk',open:'crash',clap:'c909',shaker:'tamb',perc1:'tomhi',perc2:'tomlo'},
+    'Arena rock':{kick:'karena',snare:'sarena',hat:'h909',open:'crash',clap:'stomp',shaker:'tamb',perc1:'tomlo',perc2:'tommid'},
+    'Boom bap':{kick:'khiphop',snare:'slofi',hat:'hfunk',open:'o909',clap:'snap',shaker:'vinyl',perc1:'wood',perc2:'bongo'},
+    'Lo-fi tape':{kick:'kfunk',snare:'slofi',hat:'hjazz',open:'ride',clap:'snap',shaker:'vinyl',perc1:'conga',perc2:'tri'},
+    'Latin hand drums':{kick:'kjazz',snare:'srim',hat:'cabasa',open:'ride',clap:'gospel',shaker:'maracas',perc1:'conga',perc2:'agogo'},
+    'Sub & lasers':{kick:'ksub',snare:'s909',hat:'h808',open:'o808',clap:'c808',shaker:'shaker',perc1:'laser',perc2:'zap'},
+  };
+  // a slot can hold any drum, but its own kind is listed first
+  const KIND={kick:'Kick',snare:'Snare',hat:'Hat',open:'Open hat',clap:'Clap',shaker:'Shaker',perc1:'Perc',perc2:'Perc'};
+  function options(slot){ const o={}, own=KIND[slot]; if (slot in KITS['Rig drums'] && ['kick','snare','hat','open'].includes(slot)) o.rig=L.rig[0];
+    for (const id in L) if (L[id][1]===own) o[id]=L[id][0]; for (const id in L) if (id!=='rig'&&!(id in o)) o[id]=L[id][1]+' · '+L[id][0]; return o; }
+  for (const s of SLOTS) S.define('kit.'+s, {m:KITS['Rig drums'][s], tune:0, dec:.5, lvl:.8}, {label:SLABEL[s]});
+  S.define('kit.name','Rig drums',{label:'Kit'}); S.define('kit.level',.9,{min:0,max:1,step:.01,label:'Kit level'});
+  // make-up gain so short, bright sounds sit level with the kicks and snares
+  const GAIN={c808:3,c909:3,gospel:2.4,snap:3,cglitch:2.6,stomp:1.3,h808:2,h909:1.7,hfunk:1.9,hjazz:2,hglitch:2.3,o808:1.8,o909:1.3,ride:1.8,oglitch:2.2,tri:2.6,laser:2.6,zap:2.6,agogo:1.4,sbrush:2.2,srim:1.9,sfunk:1.5,sglitch:1.3,vinyl:1.4,cabasa:1.3};
+  /* play slot k at time t in context c into d; false = let the loop use its own drum (Rig drums) */
+  function play(k, t, v, c, d){ const slot=SLOTS[k]; if (!slot) return false; const s=S.get('kit.'+slot)||{}, r=L[s.m];
+    if (!r||!r[2]) return false; if (!c||!d) return true;
+    const p={t:Math.pow(2,(+s.tune||0)), d:.35+Math.pow(+(s.dec??.5),1.2)*1.61}, lv=v*(+(s.lvl??.8))*(+S.get('kit.level'));
+    try { r[2](c,d,Math.max(t,c.currentTime),Math.min(3.2,lv*(GAIN[s.m]||1)),p); } catch(e){ console.warn('kit',slot,e); } return true; }
+  function load(name){ const K=KITS[name]; if (!K) return; for (const s of SLOTS){ const cur=S.raw('kit.'+s)||{}; S.set('kit.'+s, Object.assign({},cur,{m:K[s],tune:0,dec:.5})); } S.set('kit.name',name); }
+  /* 🎲: mix a kit, each slot from a random kit (sometimes off its own kind), tuned a bit */
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  function randomize(){ const names=Object.keys(KITS).filter(n=>n!=='Rig drums');
+    for (const s of SLOTS){ let m=KITS[pick(names)][s]; if (/perc/.test(s)&&Math.random()<.25) m=pick(Object.keys(L).filter(id=>id!=='rig'));
+      S.set('kit.'+s,{m, tune:+((Math.random()-.5)*.5).toFixed(2), dec:+(.3+Math.random()*.5).toFixed(2), lvl:+(.65+Math.random()*.3).toFixed(2)}); }
+    S.set('kit.name','Custom'); }
+  /* audition: play a slot now on the loop's drum bus */
+  function hit(k, v=.9){ const AS=EM.AS&&EM.AS.seq; if (AS&&AS.drum) AS.drum(k,v); }
+  return { SLOTS, SLABEL, MIDI, LIB:L, KITS, options, play, load, randomize, hit };
 })();
 
 /* ---- ui/visuals.js ---- */
@@ -7776,7 +8080,7 @@ EM.uiGran = (function(){
    Pads: tap toggles the gate, drag up/down changes the note (or the mod row). When a sequencer plays the synth's drums,
    each pad shows kick / snare / hat / open-hat buttons and dragging sets the accent. The playing step lights. */
 EM.uiCart = (function(){
-  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.cart, LANE=['K','S','H','O'];
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.cart, LANE=['K','S','H','O','C','Sh','P1','P2'];
   function card(q){
     const P=q.P, i=q.i; let dragWhat='n';
     const steps=()=>(S.raw(P('steps'))||C.START).map(x=>({...x})), drums=()=>S.get(P('target'))==='drums';
@@ -7822,6 +8126,87 @@ EM.uiCart = (function(){
     after.after(root); return root;
   }
   return { build };
+})();
+
+/* ---- ui/players.js ---- */
+/* Electric Mountain · ui/players.js — the Players panel (Sound tab, after the sequencers): Beat map XY pad with the
+   groove it makes, Chords & arp, Note echo and Random tool, each with its own 🎲, plus one for all four. */
+EM.uiPlayers = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, PL=EM.players;
+  const P=k=>'pl.'+k, NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], COL=['#ff5fa2','#ffd23f','#7cf2c8','#6fb7ff','#ff8a3d','#c9f27c','#b48cff','#f2e27c'];
+  let pad, px, grd, gx, chordEl, root;
+  const fit=(c)=>{ const r=c.getBoundingClientRect(), d=Math.min(2,devicePixelRatio||1), W=Math.max(10,Math.round(r.width*d)), H=Math.max(10,Math.round(r.height*d)); if (c.width!==W||c.height!==H){ c.width=W; c.height=H; } return [W,H,d]; };
+  function draw(){
+    if (!root||!root.isConnected||root.closest('[hidden]')) return;
+    // XY pad: the grooves' corners and the dot
+    let [W,H,d]=fit(pad); const x=+S.get(P('bm.x')), y=+S.get(P('bm.y'));
+    px.fillStyle='#0b0b0a'; px.fillRect(0,0,W,H); px.strokeStyle='#ffffff12'; px.lineWidth=1;
+    for (let i=1;i<4;i++){ px.beginPath(); px.moveTo(W*i/4,0); px.lineTo(W*i/4,H); px.moveTo(0,H*i/4); px.lineTo(W,H*i/4); px.stroke(); }
+    px.fillStyle='#ffffff55'; px.font=(10*d)+'px "Share Tech Mono",monospace'; px.textBaseline='top'; px.fillText('SPARSE · STRAIGHT',6*d,5*d); px.textAlign='right'; px.fillText('BUSY',W-6*d,5*d);
+    px.textBaseline='bottom'; px.fillText('BROKEN',W-6*d,H-5*d); px.textAlign='left';
+    const on=S.get(P('bm.on')), kick=PL.st.hits[0];
+    px.fillStyle=on?'#ff8a3d':'#777'; px.beginPath(); px.arc(x*W,y*H,(7+kick*7)*d,0,6.2832); px.fill(); px.strokeStyle='#fff8'; px.stroke();
+    // the groove it makes, with the playhead
+    [W,H,d]=fit(grd); gx.fillStyle='#0b0b0a'; gx.fillRect(0,0,W,H); const cw=W/16, rh=H/8, cur=PL.st.s>=0?PL.st.s%16:-1;
+    for (let s=0;s<16;s++){ const hits=PL.groove(s,0,false);
+      for (let k=0;k<8;k++){ const v=hits[k]; gx.fillStyle=v?COL[k]+(v>.8?'':'99'):(s%4?'#ffffff08':'#ffffff14'); gx.fillRect(s*cw+1,k*rh+1,cw-2,rh-2); } }
+    if (on&&cur>=0){ gx.strokeStyle='#fff'; gx.lineWidth=1.5*d; gx.strokeRect(cur*cw+.5,.5,cw-1,H-1); }
+    // chord name
+    const st=PL.st, k=EM.cart?EM.cart.key():null;
+    if (k&&chordEl){ const notes=[...new Set((st.notes.length?st.notes:PL.chordNotes(st.chord)).slice(0,5).map(n=>NAMES[PL.midiOf(n)%12]))];
+      const t=S.get(P('arp.on'))?'Now: '+['i','ii','iii','iv','v','vi','vii'][((st.chord%7)+7)%7]+' · '+notes.join(' '):'Off'; if (chordEl.textContent!==t) chordEl.textContent=t; }
+  }
+  function padDrag(e){ const r=pad.getBoundingClientRect(), cl=v=>Math.max(0,Math.min(1,+v.toFixed(2)));
+    S.set(P('bm.x'),cl((e.clientX-r.left)/r.width),'pad'); S.set(P('bm.y'),cl((e.clientY-r.top)/r.height),'pad'); }
+  function build(after){
+    pad=h('canvas',{class:'bmpad','aria-label':'Beat map: drag to morph the groove'}); px=pad.getContext('2d');
+    grd=h('canvas',{class:'bmgrid','aria-label':'The groove'}); gx=grd.getContext('2d'); chordEl=h('span',{class:'plchord'},'');
+    pad.addEventListener('pointerdown',e=>{ pad.setPointerCapture(e.pointerId); padDrag(e); if (!S.get(P('bm.on'))) S.set(P('bm.on'),true); });
+    pad.addEventListener('pointermove',e=>{ if (e.buttons||e.pointerType==='touch') if (pad.hasPointerCapture(e.pointerId)) padDrag(e); });
+    const dice=(k,l,t)=>button('🎲',()=>PL.rand[k](),{learn:'random-pl-'+k,title:t,class:'dice'});
+    const srcRow=h('div',{},select(P('arp.src'),{options:()=>EM.mod.options()}));
+    root=section('Players',{color:'red',key:'players',sub:'Four players that perform the rig, like a band in a box. A beat map drummer you steer with one dot, chords and an arpeggio in the rig\'s key, an echo that repeats every note, and a random tool that keeps it human.'},
+      row(button('🎲 Randomize',()=>PL.randomize(),{learn:'random-players',title:'A new groove, chords and arp, sometimes with echo and randomness, all switched on'})),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'pl-bm'}, h('h3',{},'Beat map'), row(toggle(P('bm.on'),{label:'On'}), dice('bm','','A new spot on the map, chaos, swing and fills')),
+          pad, grd, grid(slider(P('bm.x')), slider(P('bm.y')), slider(P('bm.chaos')), slider(P('bm.swing')), slider(P('bm.fill')), slider(P('bm.extra')), slider(P('bm.level')))),
+        h('div',{class:'spunit','data-unit':'pl-arp'}, h('h3',{},'Chords & arp'), row(toggle(P('arp.on'),{label:'On'}), dice('arp','','New chords, pattern and rate'), toggle(P('arp.pad'),{label:'Pad follows'})), chordEl,
+          grid(select(P('arp.prog')), select(P('arp.bars')), select(P('arp.chord')), select(P('arp.pat')), select(P('arp.rate')), select(P('arp.target')), slider(P('arp.oct')), slider(P('arp.base')), slider(P('arp.gate')), slider(P('arp.tone')), slider(P('arp.level'))), srcRow),
+        h('div',{class:'spunit','data-unit':'pl-echo'}, h('h3',{},'Note echo'), row(toggle(P('echo.on'),{label:'On'}), dice('echo','','New repeats, time and pitch step'), toggle(P('echo.drums'),{label:'Drums too'})),
+          grid(slider(P('echo.n')), select(P('echo.time')), slider(P('echo.pitch')), slider(P('echo.fade')))),
+        h('div',{class:'spunit','data-unit':'pl-rt'}, h('h3',{},'Random tool'), row(toggle(P('rt.on'),{label:'On'}), dice('rt','','New amounts of chance and randomness'), toggle(P('rt.drums'),{label:'Drums too'})),
+          grid(slider(P('rt.chance')), slider(P('rt.vel')), slider(P('rt.pitch')), slider(P('rt.range'))))));
+    const sync=()=>{ srcRow.hidden=S.get(P('arp.prog'))!=='signal'; }; S.on(P('arp.prog'),sync); sync();
+    after.after(root); EM.loop.add('ui-players', draw, {phase:90, every:2}); return root;
+  }
+  return { build };
+})();
+
+/* ---- ui/kit.js ---- */
+/* Electric Mountain · ui/kit.js — the Drum kit panel (Sound tab, after the Players): load a kit, then pick any
+   drum for each of the eight slots, tune it, shorten it, set its level; tap a pad to hear it. 🎲 mixes a kit. */
+EM.uiKit = (function(){
+  const {h,slider,select,button,section,row}=EM.ui, S=EM.state, K=EM.kit, SH=['K','S','H','O','C','Sh','P1','P2'];
+  let strip=null, busy=false;
+  /* the pads play straight into their own console channel, so they sound even while the loop is stopped */
+  async function audition(k){ const A=EM.audio; if (!A.ctx) await A.init(); await A.resume(); const c=A.ctx;
+    if (!strip||strip.ctx!==c){ const st=A.strip('kitpads',{label:'Kit pads'}); strip={ctx:c, in:st.input}; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); }
+    if (!K.play(k, c.currentTime+.005, .9, c, strip.in)) K.hit(k); }
+  function build(after){
+    const kits=Object.fromEntries([...Object.keys(K.KITS),'Custom'].map(n=>[n,n]));
+    const cards=K.SLOTS.map((s,k)=>{ const p='kit.'+s, pad=h('button',{type:'button',class:'kitpad','data-learn':'kit-pad-'+s,title:'Play the '+K.SLABEL[s].toLowerCase()},SH[k]);
+      pad.addEventListener('pointerdown',e=>{ e.preventDefault(); pad.classList.add('hit'); setTimeout(()=>pad.classList.remove('hit'),120); audition(k); });
+      pad.addEventListener('click',e=>{ if (e.detail===0) audition(k); });   // keyboard, MIDI learn and Final edit presses
+      return h('div',{class:'kitcard','data-slot':s}, h('div',{class:'kithead'}, pad, h('span',{class:'kitname'},K.SLABEL[s])),
+        select(p,{key:'m',options:()=>K.options(s),label:'Sound'}), slider(p,{key:'tune',min:-1,max:1,step:.01,label:'Tune'}), slider(p,{key:'dec',min:0,max:1,step:.01,label:'Length'}), slider(p,{key:'lvl',min:0,max:1,step:.01,label:'Level'})); });
+    const root=section('Drum kit',{color:'yel',key:'kit',sub:'The drums every player uses: the loop, the sequencers and Beat map. Load a kit, then swap any slot for a sound from another (a glitch kick under a jazz ride, a soul clap on a punk snare). Rig drums keeps the loop\'s own kit. Tap a pad to hear it.'},
+      row(select('kit.name',{options:kits,label:'Load a kit'}), button('🎲 Mix a kit',()=>K.randomize(),{learn:'random-kit',title:'Every slot from a different kit, a little retuned'}), slider('kit.level')),
+      h('div',{class:'kitgrid'},cards));
+    S.on('kit.name',(v,p,src)=>{ if (src==='ui'&&v!=='Custom') K.load(v); });
+    for (const s of K.SLOTS) S.on('kit.'+s,(v,p,src)=>{ if (src==='ui'&&!busy&&S.get('kit.name')!=='Custom') S.set('kit.name','Custom'); });
+    after.after(root); return root;
+  }
+  return { build, audition };
 })();
 
 /* ---- ui/voice.js ---- */
@@ -8429,10 +8814,22 @@ EM.tour = (function(){
       {el:'[data-unit="echo"]',t:'Tape echo',b:`<p>Repeats that wear as they go round: <em>Tone</em>, <em>Low cut</em>, <em>Wear</em> and <em>Flutter</em> act on every pass, and <em>Repeat pitch</em> shifts each pass up or down. Set the time to the beat or free. Feedback above 1 runs away, gently.</p>`},
       {el:'[data-path="space.tex.morph"]',t:'Texturizer: Morph',b:`<p>One control from a big diffuse reverb (left) to multi-tap echoes in time with the beat (right). <em>Size</em> is the room, or the tap spacing.</p>`},
       {el:'[data-learn="random-tex"]',t:'Randomize, and modulate',b:`<p>Every 🎲 makes new settings and switches its unit on, sometimes with a mod link (on Morph, Cut-off or Feedback). <em>R</em> on the Sound tab and <em>Shift+R</em> can bring them in too. Assign mod reaches every slider here.</p>`}]},
+    players:{name:'Players',sub:'A drummer, chords and an arp, echo and randomness that play the rig',steps:[
+      {el:'[data-sec="players"]',t:'Players',b:`<p>Four players that perform the rig for you, in its key and tempo. Each has its own on switch and 🎲, and the big 🎲 deals out a whole band.</p>`},
+      {el:'[data-unit="pl-bm"]',t:'Beat map',b:`<p>A drummer you steer with one dot. Left to right goes from sparse to busy, top to bottom from a straight beat to a broken one. The strip below shows the groove it makes, one row per drum kit slot. <em>Claps, shakers &amp; perc</em> brings in the extra rows. <em>Chaos</em> adds variations, <em>Fills</em> liven up every 4th bar. It plays the synth's drum kit, even when the loop is stopped.</p>`},
+      {el:'[data-unit="pl-arp"]',t:'Chords & arp',b:`<p>Pick a chord progression (or follow the synth, a signal or chance), a chord shape and a pattern. It plays the synth lead or the West coast voice. <em>Pad follows</em> moves the synth pad with the chords.</p>`},
+      {el:'[data-unit="pl-echo"]',t:'Note echo',b:`<p>Repeats every note in time. The <em>pitch step</em> climbs or falls with each repeat, and <em>Fade</em> lets them die away.</p>`},
+      {el:'[data-unit="pl-rt"]',t:'Random tool',b:`<p>Keeps it human: skips some notes, varies how hard they hit, and now and then jumps a note up or down the scale.</p>`},
+      {el:'[data-learn="random-players"]',t:'Randomize',b:`<p>A new groove, chords and arp, sometimes with echo and randomness. <em>R</em> on Sound and <em>Shift+R</em> can bring them in, Final edit can play them, and their kick, snare, hats, claps, percussion and arp notes are signals any modulator, mapping or Sidechain can follow.</p>`}]},
+    kit:{name:'Drum kit',sub:'Build your own kit from glitch, soul, jazz, punk, arena rock and more',steps:[
+      {el:'[data-sec="kit"]',t:'Drum kit',b:`<p>The drums every player uses: the loop's score, the sequencers and Beat map. <em>Load a kit</em> gives you a whole set: 808, 909, glitch, funk &amp; soul, jazz, punk &amp; hardcore, arena rock, boom bap, lo-fi, Latin hand drums and more. <em>Rig drums</em> keeps the loop's own sound.</p>`},
+      {el:'.kitcard[data-slot="snare"]',t:'Mix and match',b:`<p>Each slot can hold any drum from any kit, so a punk kick can sit under a jazz ride and a soul clap. <em>Tune</em> and <em>Length</em> shape it. ${tap} the pad to hear it. Pads can be MIDI-learned and played by Final edit.</p>`},
+      {el:'.kitcard[data-slot="clap"]',t:'Claps, shakers, percussion',b:`<p>Claps and snaps, shakers, tambourine and cabasa, toms, congas, bongos, cowbell, clave, triangle and glitch zaps. Beat map and the sequencers' drum mode play them.</p>`},
+      {el:'[data-learn="random-kit"]',t:'Mix a kit',b:`<p>Every slot from a different kit, a little retuned. <em>R</em> on Sound and <em>Shift+R</em> sometimes do it too.</p>`}]},
     cart:{name:'Cartesian sequencers',sub:'4×4 grids that walk, bounce or follow signals, up to four',steps:[
       {el:'[data-sec="cart"]',t:'Cartesian sequencers',b:`<p>Sixteen steps on a 4×4 grid, each a note in the synth's key, a gate, a mod value and a drum set. Up to four run at once: <em>+ Add a sequencer</em>.</p>`},
       {el:'[data-seq="1"] .cgrid',t:'The pads',b:`<p>${phone?'Tap':'Click'} a pad to switch it on or off. Drag up or down to change its note; set <em>Drag changes</em> to <em>Mod row</em> to draw the mod values instead. The playing step glows.</p>`},
-      {el:'[data-path="seq.s1.target"]',t:'Plays',b:`<p>Its own voice, or one of the synth's: <em>drums</em> (each pad gets kick, snare, hat and open-hat buttons, dragging sets the accent), <em>score lead</em> or <em>pad chords</em>. A voice the sequencer plays stops following the picture.</p>`},
+      {el:'[data-path="seq.s1.target"]',t:'Plays',b:`<p>Its own voice, or one of the synth's: <em>drums</em> (each pad gets buttons for the eight drum kit slots: kick, snare, hat, open hat, clap, shaker and two percussion; dragging sets the accent), <em>score lead</em> or <em>pad chords</em>. A voice the sequencer plays stops following the picture.</p>`},
       {el:'[data-path="seq.s1.mode"]',t:'Mode',b:`<p><em>Raster</em> reads row by row, like a 16-step drum machine. <em>X / Y</em> gives each axis its own clock and direction, so the path wanders. <em>Addressed</em> lets two signals pick the cell.</p>`},
       {el:'[data-path="seq.s1.xclk"]',t:'Clocks',b:`<p>A beat division, or any signal: hits, synth drums, modulators, or another sequencer's gate.</p>`},
       {el:'[data-learn="random-cart-1"]',t:'Randomize',b:`<p>A new pattern, groove, path and sound, and switches it on. <em>Shift+R</em> can bring one in too. Each sequencer's note, gate and mod row show up as sources everywhere.</p>`}]},
@@ -8521,7 +8918,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','spec','space','visuals','key','warp','colour','fstore','mod','combi','fe','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','spec','space','visuals','key','warp','colour','fstore','mod','combi','fe','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -8652,7 +9049,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); }
@@ -8675,7 +9072,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.uiSpace.build(EM.uiSpec.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.uiSpace.build(EM.uiSpec.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
