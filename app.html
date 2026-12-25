@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#050505">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@300;400;600;700;800&display=swap" rel="stylesheet">
 <title>Electric Mountain</title>
 <style>/* Electric Mountain next · ui/app.css — vintage faceplate look, one stylesheet for desktop and touch */
 :root{
@@ -148,6 +150,51 @@ button.modassign.on{background:var(--red,#e5463f);color:#fff}
 #modpop .mph b{font:700 14px var(--font);text-transform:uppercase;letter-spacing:.04em}
 #modpop select{width:100%}
 .modlinks li{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+/* ===== vintage faceplate, from the classic rig: rubber keys, lit pads, cream fader caps, black windows, rack screws, worn patina ===== */
+:root{--cap:linear-gradient(90deg,#e9e9e1 0 44%,#151515 44% 56%,#e9e9e1 56%)}
+h1{box-shadow:inset 0 0 0 2px #0002} h1 span{font-weight:300}
+.sec{position:relative;box-shadow:0 2px 0 #000,0 0 0 1px #000}
+/* rack screws in the four corners of every module */
+.sec::before,.sec::after{content:'';position:absolute;top:5px;width:9px;height:9px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 35% 30%,#f4f4ee,#9a9a92 45%,#4a4a45 75%),#777;box-shadow:inset 0 0 0 1px #0007,0 1px 1px #0008}
+.sec::before{left:5px} .sec::after{right:5px}
+.sec>h2{position:relative}
+.sec>h2::before,.sec>h2::after{content:'';position:absolute;top:50%;width:6px;height:1.5px;background:#2a2a28;transform:rotate(35deg);pointer-events:none}
+.sec>h2::before{left:-2px;margin-top:-4px} .sec>h2::after{right:-2px;margin-top:-4px;transform:rotate(-20deg)}
+/* buttons: black rubber keys; primary = lit pad */
+button{background:linear-gradient(#2b2b2b,#141414);color:#f1f1ea;border:1px solid #000;border-radius:3px;box-shadow:inset 0 1px 0 #ffffff26,0 2px 0 #000;letter-spacing:.08em}
+button:hover{background:linear-gradient(#2b2b2b,#141414);filter:brightness(1.25)}
+button:active{transform:translateY(1px);box-shadow:inset 0 1px 0 #ffffff14,0 1px 0 #000}
+.vt-yel button,.vt-blu button,.vt-grn button,.vt-red button{background:linear-gradient(#2b2b2b,#141414);color:#f1f1ea}
+button.primary,.tab[aria-selected=true],#synthSw a.on{background:radial-gradient(circle at 50% 40%,#f4ffd0,#c9ef8a 70%);color:#111;border-color:#000;box-shadow:0 0 10px #d4ff8a88,inset 0 0 0 1px #fff8,0 2px 0 #000}
+button.on,button[aria-pressed=true],.vt-yel button[aria-pressed=true],.vt-blu button[aria-pressed=true],.vt-grn button[aria-pressed=true],.vt-red button[aria-pressed=true],.vt-grn button.on{background:linear-gradient(#2b2b2b,#141414);color:#ffb070;box-shadow:0 0 8px #ff8a3d88,inset 0 0 0 1px #ff8a3d,0 2px 0 #000}
+button.rec{background:linear-gradient(#5a1b18,#2c0b0a)} .vt-red button.rec{background:linear-gradient(#5a1b18,#2c0b0a)}
+button.rec.on,button.modassign.on{background:radial-gradient(circle at 50% 40%,#ffb08c,#ff5a2e 70%);color:#160300;box-shadow:0 0 14px #ff5a2ecc,0 2px 0 #000}
+#synthSw{padding:4px;background:#000;border-radius:3px;box-shadow:inset 0 1px 3px #000,0 0 0 1px #ffffff14}
+#synthSw a{background:linear-gradient(#262626,#121212);border:0;border-radius:2px;box-shadow:inset 0 1px 0 #ffffff1f;color:#cfcfc8}
+/* selects and text boxes: black windows */
+select,input[type=text],textarea{background:#080808;color:#f3f3ec;border:1px solid #000;border-radius:2px;box-shadow:inset 0 1px 3px #000,0 0 0 1px #ffffff1a;font-family:var(--font);font-weight:600;letter-spacing:.04em}
+/* sliders: faders with a cream cap */
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:24px;padding:0;margin:2px 0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:#4a4a46;border-radius:1px;box-shadow:inset 0 1px 1px #000}
+input[type=range]::-moz-range-track{height:4px;background:#4a4a46;border-radius:1px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:22px;margin-top:-9px;background:var(--cap);border:1px solid #000;border-radius:2px;box-shadow:0 2px 2px #0009}
+input[type=range]::-moz-range-thumb{width:12px;height:21px;background:var(--cap);border:1px solid #000;border-radius:2px;box-shadow:0 2px 2px #0009}
+input[type=range]:focus{outline:none} input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--accent)}
+.vt-yel input[type=range]::-webkit-slider-runnable-track,.vt-blu input[type=range]::-webkit-slider-runnable-track,.vt-grn input[type=range]::-webkit-slider-runnable-track,.vt-red input[type=range]::-webkit-slider-runnable-track{background:#111;box-shadow:none}
+.vt-yel input[type=range]::-moz-range-track,.vt-blu input[type=range]::-moz-range-track,.vt-grn input[type=range]::-moz-range-track,.vt-red input[type=range]::-moz-range-track{background:#111}
+/* console faders stay upright: long cap across a slot */
+.fader input[type=range]{height:120px;width:28px}
+.fader input[type=range]::-webkit-slider-runnable-track{width:4px;height:100%;margin:0 auto}
+.fader input[type=range]::-webkit-slider-thumb{width:24px;height:12px;margin-top:0;margin-left:-10px;background:linear-gradient(#e9e9e1 0 40%,#151515 40% 60%,#e9e9e1 60%)}
+.fader input[type=range]::-moz-range-track{width:4px;height:100%}
+.fader input[type=range]::-moz-range-thumb{width:24px;height:12px;background:linear-gradient(#e9e9e1 0 40%,#151515 40% 60%,#e9e9e1 60%)}
+@media (pointer:coarse){ input[type=range]{height:38px} input[type=range]::-webkit-slider-thumb{width:20px;height:32px;margin-top:-14px}
+  .fader input[type=range]::-webkit-slider-thumb{width:30px;height:18px;margin-top:0;margin-left:-13px} }
+/* worn patina (ui/wear.js draws the tiles once) */
+.vt-worn .sec,.vt-worn h1,.vt-worn #tourCard,.vt-worn #modpop{background-image:var(--vt-wear),radial-gradient(ellipse at 0 0,#ffffff12,#0000 60px),radial-gradient(ellipse at 100% 100%,#0000001c,#0000 80px);background-position:var(--vt-wp,0 0),0 0,0 0}
+.vt-worn #panel{background-image:var(--vt-wear2),repeating-linear-gradient(90deg,#0000 0 3px,#ffffff03 3px 4px)}
+.vt-worn button:not(.primary):not(.on):not([aria-pressed=true]):not([aria-selected=true]):not(.rec){background-image:var(--vt-wear2),linear-gradient(#2b2b2b,#141414);background-position:var(--vt-bp,0 0),0 0}
 </style></head>
 <body>
 <script>
@@ -6177,6 +6224,47 @@ EM.uiMod = (function(){
     },{phase:90,every:3});
   }
   return { build, button:assignButton, mark, renderLinks, setAssign, get assigning(){ return assigning; } };
+})();
+
+/* ---- ui/wear.js ---- */
+/* Electric Mountain next · ui/wear.js — ported from the classic rig. Worn patina: scratches, dust, rubbed spots and paint chips, drawn once into tiles used by the faceplates. localStorage em-wear sets the level (0 = clean). */
+(function(){ if (window.__vtWear) return; window.__vtWear=1;
+  let s=0x9e3779b9; const R=()=>{ s|=0; s=s+0x6D2B79F5|0; let t=Math.imul(s^s>>>15,1|s); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; };
+  const tile=(S,f)=>{ const c=document.createElement('canvas'); c.width=c.height=S; const g=c.getContext('2d'); if (!g) return '';
+    const wrap=fn=>{ for (const dx of [-S,0,S]) for (const dy of [-S,0,S]){ g.save(); g.translate(dx,dy); fn(); g.restore(); } };
+    f(g,S,wrap); try{ return 'url('+c.toDataURL('image/png')+')'; }catch(e){ return ''; } };
+  const lv=(()=>{ try{ return +(localStorage.getItem('em-wear')??1); }catch(e){ return 1; } })();
+  window.EM_wearLevel=lv;
+  const mk=k=>{ // k = strength 0..1
+    return tile(512,(g,S,wrap)=>{
+      // rubbed and grimy spots
+      for (let i=0;i<16;i++){ const x=R()*S, y=R()*S, r=30+R()*130, light=R()<.55;
+        wrap(()=>{ const gr=g.createRadialGradient(x,y,0,x,y,r); gr.addColorStop(0,light?`rgba(255,255,250,${.07*k})`:`rgba(0,0,0,${.11*k})`); gr.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle=gr; g.beginPath(); g.ellipse(x,y,r,r*(.5+R()*.5),R()*3,0,7); g.fill(); }); }
+      // scratches: mostly along one direction, like a panel wiped and knocked
+      g.lineCap='round';
+      for (let i=0;i<90;i++){ const x=R()*S, y=R()*S, L=10+Math.pow(R(),2)*200, a=(R()<.75?(-.25+R()*.5):R()*Math.PI), bend=(R()-.5)*L*.25;
+        const x2=x+Math.cos(a)*L, y2=y+Math.sin(a)*L, mx=(x+x2)/2-Math.sin(a)*bend, my=(y+y2)/2+Math.cos(a)*bend, al=(.05+R()*.22)*k, w=.4+R()*.9;
+        wrap(()=>{ g.strokeStyle=`rgba(255,255,250,${al})`; g.lineWidth=w; g.beginPath(); g.moveTo(x,y); g.quadraticCurveTo(mx,my,x2,y2); g.stroke();
+          g.strokeStyle=`rgba(0,0,0,${al*.6})`; g.lineWidth=w*.8; g.beginPath(); g.moveTo(x+.8,y+.8); g.quadraticCurveTo(mx+.8,my+.8,x2+.8,y2+.8); g.stroke(); }); }
+      // tiny scuff clusters
+      for (let c=0;c<6;c++){ const cx=R()*S, cy=R()*S; for (let i=0;i<10;i++){ const x=cx+(R()-.5)*40, y=cy+(R()-.5)*40, L=3+R()*12, a=R()*Math.PI, al=(.08+R()*.15)*k;
+        wrap(()=>{ g.strokeStyle=`rgba(255,255,250,${al})`; g.lineWidth=.5; g.beginPath(); g.moveTo(x,y); g.lineTo(x+Math.cos(a)*L,y+Math.sin(a)*L); g.stroke(); }); } }
+      // paint chips
+      for (let i=0;i<14;i++){ const x=R()*S, y=R()*S, r=1+R()*3.5, n=5+(R()*4|0), pts=[]; for (let j=0;j<n;j++){ const a=j/n*6.283, rr=r*(.5+R()*.7); pts.push([x+Math.cos(a)*rr,y+Math.sin(a)*rr]); }
+        const al=(.18+R()*.25)*k; wrap(()=>{ g.fillStyle=`rgba(30,28,24,${al})`; g.beginPath(); pts.forEach(([px,py],j)=>j?g.lineTo(px,py):g.moveTo(px,py)); g.closePath(); g.fill(); }); }
+      // dust
+      for (let i=0;i<1100;i++){ const x=R()*S, y=R()*S, r=.3+Math.pow(R(),3)*1.4, light=R()<.7, al=(light?.06+R()*.28:.08+R()*.25)*k;
+        g.fillStyle=light?`rgba(255,255,245,${al})`:`rgba(0,0,0,${al})`; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); }
+    }); };
+  const root=document.documentElement;
+  if (lv>0){ root.style.setProperty('--vt-wear',mk(Math.min(1.6,lv))); root.style.setProperty('--vt-wear2',mk(Math.min(1.6,lv)*.45)); root.classList.add('vt-worn'); }
+  // give each panel its own piece of the tile, with its header lined up so the wear runs across both
+  const place=()=>{ if (!root.classList.contains('vt-worn')) return;
+    document.querySelectorAll('.sec,h1,#tourCard').forEach(e=>{ if (e.dataset.vtw) return; e.dataset.vtw=1;
+      e.style.setProperty('--vt-wp',((R()*512)|0)+'px '+((R()*512)|0)+'px'); }); };
+  if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{ place(); setTimeout(place,600); }); else { place(); setTimeout(place,600); }
+  new MutationObserver(()=>{ if (!window.__vtwT) window.__vtwT=setTimeout(()=>{ window.__vtwT=0; place(); },300); }).observe(document.body||document.documentElement,{childList:true,subtree:true});
+  window.EM_wearPlace=place;
 })();
 
 /* ---- ui/tour.js ---- */
