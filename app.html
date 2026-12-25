@@ -307,7 +307,7 @@ EM.loop = (function(){
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.1, last ? (now-last)/1000 : 1/60); last = now; n++;
     const t0 = performance.now();
-    for (const t of tasks){ if (n % t.every) continue; try { t.fn(now, dt*t.every, n); } catch(e){ if (!t.err){ t.err=1; console.error('[loop:'+t.name+']', e); } } }
+    const offR=EM.offline&&EM.offline.on; for (const t of tasks){ if (n % t.every || (offR && t.phase<90)) continue; /* an offline render steps those itself */ try { t.fn(now, dt*t.every, n); } catch(e){ if (!t.err){ t.err=1; console.error('[loop:'+t.name+']', e); } } }
     const ms = performance.now()-t0; stats.frameMs = stats.frameMs*0.9 + ms*0.1;
     stats._f++; if (now-stats._t > 500){ stats.fps = Math.round(stats._f*1000/(now-stats._t)); stats._f=0; stats._t=now; }
   }
@@ -456,6 +456,10 @@ EM.audio = (function(){
   const S = EM.state;
   let ctx=null, master=null, capSum=null, postBus=null, tapNode=null, streamDest=null, ready=null;
   const strips = new Map(); const order = [];
+  /* offline renders run a second copy of the rig in an OfflineAudioContext: enterOffline swaps every node the
+     modules ask for (ctx, master, strips) to that world, the modules' hooks rebuild their voices there, and
+     exitOffline puts the live world back exactly as it was. */
+  let off=false, saved=null, offSynth=null, offAn=null, ackN=0; const acks=new Map(), hooks=[]; let pending=[];
 
   const TAP_SRC = `
   class EmTap extends AudioWorkletProcessor {
@@ -493,7 +497,7 @@ EM.audio = (function(){
       n.gate.connect(n.lim); n.lim.connect(n.out); } else n.gate.connect(n.out);
     return n;
   }
-  function sig(k){ if (k==='none') return 0; const A=EM.analysis&&EM.analysis.A, F=EM.synth&&EM.synth.F;
+  function sig(k){ if (k==='none') return 0; const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A), F=EM.synth&&EM.synth.F;
     if (k[0]==='p' && F) return clamp01({pBright:F.bright,pMotion:F.motion*1.5,pEdges:F.edges,pHue:F.hue,pX:F.cx,pY:F.cy}[k]||0);
     return A && k in A ? clamp01(+A[k]||0) : 0; }
   function calc(id, sg=sig){ const c=S.get('mix.ch.'+id), auto=S.get('mix.auto');
@@ -512,7 +516,7 @@ EM.audio = (function(){
     const n=mkNodes(ctx,true); n.out.connect(ctx.destination);
     const m={ id:'master', label:'Master', n, in:n.in, out:n.out, lim:n.lim, rec:ctx.createGain(), an:ctx.createAnalyser(), peak:-90 };
     m.an.fftSize=256; n.out.connect(m.an); m.buf=new Float32Array(256);
-    strips.set('master',m); order.push('master'); S.on('mix.ch.master',()=>apply('master')); apply('master');
+    strips.set('master',m); order.push('master'); if (!off) S.on('mix.ch.master',()=>apply('master')); apply('master');
     return m;
   }
 
@@ -526,7 +530,7 @@ EM.audio = (function(){
     if (opts.dest==='post') n.out.connect(postBus); // after the master bus: heard and recorded, but not in master.out (the granular sampler listens to master.out)
     else if (opts.dest!==null) n.out.connect(opts.dest || (s.toSpeakers ? master.in : master.rec)); // dest:null = the caller routes it (synth voices go through the synth's effects)
     strips.set(id,s); order.splice(order.length-1,0,id);
-    S.on('mix.ch.'+id, ()=>{ for (const k of order) apply(k); }); // solo affects every strip
+    if (!off) S.on('mix.ch.'+id, ()=>{ for (const k of order) apply(k); }); // solo affects every strip
     apply(id); return s;
   }
   /* automation runs per frame (phase 20) only when something is automated */
@@ -584,9 +588,33 @@ EM.audio = (function(){
   }
 
   /* masterInsert(in,out): put a processor between the master bus input and its EQ (Space & echoes) */
+  async function enterOffline(oc, opts={}){
+    if (off) return; saved={ctx,master,capSum,postBus,strips:[...strips],order:[...order]};
+    off=true; ctx=oc; strips.clear(); order.length=0; pending=[];
+    master=makeMaster(); postBus=oc.createGain(); postBus.connect(oc.destination);
+    capSum=oc.createGain(); master.out.connect(capSum); postBus.connect(capSum);
+    offSynth=oc.createGain(); offAn=oc.createAnalyser(); offAn.fftSize=2048; offAn.smoothingTimeConstant=0; offSynth.connect(offAn);
+    for (const h of hooks){ try{ await h.enter(opts); }catch(e){ console.error('[offline enter]',e); } }
+    await flush();
+  }
+  function exitOffline(){
+    if (!off) return;
+    for (const h of hooks.slice().reverse()){ try{ h.exit(); }catch(e){ console.error('[offline exit]',e); } }
+    ({ctx,master,capSum,postBus}=saved); strips.clear(); for (const [k,v] of saved.strips) strips.set(k,v); order.length=0; order.push(...saved.order);
+    saved=null; off=false; offSynth=offAn=null; pending=[]; acks.clear(); applyAll(); if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
+  }
+  /* messages to worklets: offline, each one is answered (ack) before the render moves on, so it lands on the right frame */
+  function send(node, msg, transfer){
+    if (!off){ node.port.postMessage(msg, transfer||[]); return; }
+    const id=++ackN; msg.ack=id; pending.push(new Promise(r=>acks.set(id,r))); node.port.postMessage(msg, transfer||[]);
+  }
+  function ack(id){ const r=acks.get(id); if (r){ acks.delete(id); r(); } }
+  function flush(){ if (!pending.length) return Promise.resolve(); const p=pending; pending=[];
+    return Promise.race([Promise.all(p), new Promise(r=>setTimeout(r,2000))]); }
   function masterInsert(a,b){ const n=master.n; try{ n.in.disconnect(n.eq[0]); }catch(e){} n.in.connect(a); b.connect(n.eq[0]); }
   return {
-    init, strip, masterInsert, tap, strips, order, mkNodes, calc, setNodes, chOn, sig, P0, BANDS, n2f, n2g, n2q, fad2db, applyAll,
+    init, strip, masterInsert, enterOffline, exitOffline, send, ack, flush, offlineHook:h=>hooks.push(h),
+    get isOffline(){ return off; }, get offSynth(){ return offSynth; }, get offAn(){ return offAn; }, playable:()=>off||!!(ctx&&ctx.state==='running'), tap, strips, order, mkNodes, calc, setNodes, chOn, sig, P0, BANDS, n2f, n2g, n2q, fad2db, applyAll,
     get ctx(){ return ctx; }, get master(){ return master; }, get capSum(){ return capSum; },
     get stream(){ return streamDest && streamDest.stream; },
     resume(){ return ctx && ctx.state!=='running' ? ctx.resume() : Promise.resolve(); },
@@ -794,7 +822,7 @@ EM.space = (function(){
       for (let i=0;i<8;i++) this.t.lines.push({b:new Float32Array(TN),n:TN,w:0,lp:0});
       const AP=[142,107,379,277]; for (let c=0;c<2;c++) for (let i=0;i<4;i++){ const n=Math.round(AP[i]*sr/48000*(1+c*.07)); this.t.ap.push({b:new Float32Array(n),n,w:0}); }
       this.t.hp=[0,0];
-      this.port.onmessage=e=>{ const d=e.data; if (d.p) this.p=d.p; if (d.reset) this.reset(); };
+      this.port.onmessage=e=>{ const d=e.data; if (d.ack) this.port.postMessage({ack:d.ack}); if (d.p) this.p=d.p; if (d.reset) this.reset(); };
     }
     reset(){ this.e.L.fill(0); this.e.R.fill(0); for (const l of this.t.lines){ l.b.fill(0); l.lp=0; } for (const a of this.t.ap) a.b.fill(0); this.f.c=[[0,0],[0,0]]; }
     filter(L,R,N){ const p=this.p.f, sr=this.sr, F=this.f, k=1/(.5+Math.pow(p.res,1.5)*18), ty=TY[p.type]||0, drv=1+p.drive*8, wet=Math.min(1,2*p.mix), dry=Math.min(1,2*(1-p.mix));
@@ -880,20 +908,18 @@ EM.space = (function(){
   let node=null, ready=null, sent='';
   function ensure(){
     if (ready) return ready;
-    ready=(async()=>{ const A=EM.audio; await A.init(); srNow=A.ctx.sampleRate; node=await addTo(A.ctx); A.masterInsert(node,node); sent=''; return node; })();
+    ready=(async()=>{ const A=EM.audio; await A.init(); srNow=A.ctx.sampleRate; node=await addTo(A.ctx); node.port.onmessage=e=>{ if (e.data&&e.data.ack) EM.audio.ack(e.data.ack); }; A.masterInsert(node,node); sent=''; return node; })();
     return ready;
   }
-  function step(){ if (!node) return; const js=JSON.stringify(params()); if (js!==sent){ sent=js; node.port.postMessage({p:JSON.parse(js)}); } }
+  function step(){ if (!node) return; const js=JSON.stringify(params()); if (js!==sent){ sent=js; EM.audio.send(node,{p:JSON.parse(js)}); } }
   EM.loop.add('space', step, {phase:30});
   for (const u of ['flt','echo','tex']) S.on('space.'+u+'.on', v=>{ if (v) ensure(); });
   if (anyOn()) EM.audio.init && setTimeout(()=>{ if (anyOn()) ensure(); }, 0);
 
-  /* offline render: the same units with the values as they are now (modulation is not followed offline) */
-  async function offline(oc, inNode, outNode){
-    if (!anyOn()){ inNode.connect(outNode); return; }
-    const keep=srNow; srNow=oc.sampleRate; const p=params(); srNow=keep;
-    const n=await addTo(oc,p); inNode.connect(n); n.connect(outNode);
-  }
+  /* offline render: the same units in the render's context, fed the modulated values frame by frame; the live one is put back after */
+  let offSave=null;
+  EM.audio.offlineHook({ async enter(){ offSave={node,ready,srNow}; node=ready=null; sent=''; if (anyOn()) await ensure(); },
+    exit(){ if (!offSave) return; ({node,ready,srNow}=offSave); offSave=null; sent=''; } });
 
   /* 🎲 per unit, and all three */
   const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2), set=(k,v)=>S.set('space.'+k,v);
@@ -918,7 +944,7 @@ EM.space = (function(){
   function randomizeAll(force){ ensure(); let n=0;
     for (const [u,ch] of [['tex',.55],['echo',.45],['flt',.3]]) if (force||S.get('space.'+u+'.on')||Math.random()<ch){ RND[u](); n++; }
     if (force&&!n) RND.tex(); }
-  return { ensure, randomize, randomizeAll, offline, params, FT, SYNC, get node(){ return node; } };
+  return { ensure, randomize, randomizeAll, params, FT, SYNC, get node(){ return node; } };
 })();
 
 /* ---- video/gl.js ---- */
@@ -4564,7 +4590,7 @@ If you want to offset all timestamps of a track such that the first one is zero,
    (automation included) in an OfflineAudioContext. WebCodecs encodes; mp4-muxer writes the file (straight to disk
    where the browser lets us choose where to save). */
 EM.offline = { on:false, now:0, A:null, wave:null };
-EM.render = (function(){
+EM.render = (function(){ const R_={};
   const S=EM.state;
   S.define('rnd.size','1280x720',{label:'Resolution',scene:false,options:{'640x360':'16:9 · 640×360 (quick)','854x480':'16:9 · 854×480 (quick)','360x640':'9:16 · 360×640 (quick)','540x960':'9:16 · 540×960 (quick)','480x480':'1:1 · 480×480 (quick)',
     '1280x720':'16:9 · 1280×720 HD','720x1280':'9:16 · 720×1280 HD','720x720':'1:1 · 720×720 HD','864x1080':'4:5 · 864×1080 HD',
@@ -4574,7 +4600,8 @@ EM.render = (function(){
   S.define('rnd.quality','high',{label:'Quality',scene:false,options:{good:'Good (smaller file)',high:'High',max:'Max (biggest file)'}});
   // bits per pixel per frame: feedback visuals change in fine detail every frame, so they need far more than camera video
   const BPP={good:.25,high:.45,max:.9};
-  S.define('rnd.sound','track',{label:'Sound',scene:false,options:{track:'Loaded track (exact, through the console)',take:'Live take (everything you hear + mic)'}});
+  S.define('rnd.len','30',{label:'Length without a track',scene:false,options:{'15':'15 s','30':'30 s','60':'1 min','120':'2 min','300':'5 min'}});
+  S.define('rnd.sound','track',{label:'Sound',scene:false,options:{track:'The rig: track + every instrument playing (exact)',take:'Live take (everything you hear + mic)'}});
   S.define('rnd.seed',1,{label:'Seed',scene:false});
   let cancel=false, busy=false; const ev=new EventTarget(); const say=(t,p)=>ev.dispatchEvent(new CustomEvent('info',{detail:{t,p}}));
   function seeded(s){ let a=s>>>0||1; return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
@@ -4670,7 +4697,6 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     const A=EM.audio, sr=buf.sampleRate, oc=new OfflineAudioContext(2,buf.length,sr);
     const src=oc.createBufferSource(); src.buffer=buf; const tr=A.mkNodes(oc,false), ms=A.mkNodes(oc,true);
     src.connect(tr.in); tr.out.connect(ms.in); ms.out.connect(oc.destination);
-    if (EM.space){ ms.in.disconnect(ms.eq[0]); await EM.space.offline(oc, ms.in, ms.eq[0]); }
     for (const [id,n] of [['track',tr],['master',ms]]){
       A.setNodes(n, A.calc(id,()=>0), A.chOn(id), 0, 0);
       if (snaps && S.get('mix.auto').some(a=>a.ch===id))
@@ -4682,9 +4708,9 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     if (busy) return; if (!window.VideoEncoder || !window.AudioEncoder){ say('Offline rendering needs Chrome or Edge (version 94+), or Safari 17+.'); return; }
     const take=S.get('rnd.sound')==='take'; let buf=take?EM.recorder.take:null;
     if (take && !buf){ say('Record a live take first (Record › Live take).'); return; }
-    if (!take && !EM.track.file){ say('Load a track first.'); return; }
+    const noTrack=!take && !EM.track.file;
     const [W,H]=S.get('rnd.size').split('x').map(Number), fps=+S.get('rnd.fps'), qual=S.get('rnd.quality'), bitrate=Math.min(120e6,Math.round(W*H*fps*(BPP[qual]||BPP.high)));
-    const base=take?'live take':EM.track.file.name.replace(/\.[^.]+$/,'').replace(/[^\w\- ]+/g,'').trim()||'visuals';
+    const base=take?'live take':noTrack?'electric mountain':EM.track.file.name.replace(/\.[^.]+$/,'').replace(/[^\w\- ]+/g,'').trim()||'visuals';
     const nm=(S.get('rec.name')==='electric-mountain'?'':S.get('rec.name')||'').replace(/\.mp4$/i,'').replace(/[\\/:*?"<>|]+/g,'').trim(), fname=(nm||`${base} - visuals ${W}x${H} ${fps}fps`)+'.mp4';
     let writable=null;
     if (window.showSaveFilePicker && !o.noPicker){
@@ -4696,6 +4722,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     const cv=EM.output.canvas, old=[cv.width,cv.height], rndWas=EM.rnd; let vEnc=null, aEnc=null, ok=false, result=null;
     try{
       say('Decoding audio…');
+      if (noTrack){ const len=+(o.end||0)>0?+o.end:+S.get('rnd.len')||30; buf=new AudioBuffer({length:Math.round(len*48000),numberOfChannels:2,sampleRate:48000}); }
       if (!buf) buf=await EM.track.decode();
       const sr=buf.sampleRate, dur=buf.duration; let ch=Math.min(2,buf.numberOfChannels);
       const mono=new Float32Array(buf.length); for (let c=0;c<buf.numberOfChannels;c++){ const d=buf.getChannelData(c); for (let i=0;i<d.length;i++) mono[i]+=d[i]/buf.numberOfChannels; }
@@ -4705,12 +4732,18 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       // analysis of the whole song up to the end of the range (the edit depends on everything before it)
       const mkAn=()=>{ const an=EM.makeAnalyzer({rnd:seeded(seed*7+1)}); return an; };
       const wave=new Float32Array(2048);
-      const analyse=(an,t,dt)=>{ const rms=EM.fft2048(an,mono,sr,t); an.frame(t*1000,dt,rms,S.get('listen.sens'),false);
-        const end=Math.round(t*sr); for (let i=0;i<2048;i++){ const k=end-2048+i; wave[i]=(k>=0&&k<mono.length)?mono[k]:0; } };
+      // what the visuals hear: the track (or take), plus the synth playing in the render, as 'Visuals listen to' says
+      const syn=new Float32Array(2048);
+      const analyse=(an,t,dt)=>{ const end=Math.round(t*sr), ls=S.get('listen.src'), useT=take||ls!=='synth', AN=!take&&EM.audio.isOffline&&EM.audio.offAn, useS=AN&&ls!=='track';
+        if (useS) AN.getFloatTimeDomainData(syn);
+        for (let i=0;i<2048;i++){ const k=end-2048+i; wave[i]=(useT&&k>=0&&k<mono.length?mono[k]:0)+(useS?syn[i]:0); }
+        const rms=EM.fft2048(an,wave,sr,2048/sr); an.frame(t*1000,dt,rms,S.get('listen.sens'),S.get('listen.beatSrc')==='synth'&&!!(EM.synth&&EM.synth.running)); };
       let abuf=buf;
-      if (!take){ say('Mixing the track through the console…'); let snaps=null;
-        if (S.get('mix.auto').some(a=>a.ch==='track'||a.ch==='master')){ const an=mkAn(); snaps=[]; for (let f=0;f<f1;f++){ analyse(an,f/fps,1/fps); snaps.push(Object.assign({},an.A)); } }
-        abuf=await mixTrack(buf,snaps,fps); ch=Math.min(2,abuf.numberOfChannels); }
+      // the rig: a second copy of every instrument in an OfflineAudioContext, stepped frame by frame with the picture
+      let oc=null;
+      if (!take){ ch=2; oc=new OfflineAudioContext(2, Math.max(1,Math.round(t1*sr)), sr);
+        say('Setting up the instruments…'); await EM.audio.enterOffline(oc,{synth:live});
+        if (!noTrack){ const ts=oc.createBufferSource(); ts.buffer=buf; ts.connect(EM.audio.strip('track',{label:'Track'}).input); ts.start(0); } }
       const vc=await pickVideoCodec(W,H,fps,bitrate,qual==='max'); if (!vc) throw new Error('This browser cannot encode video at '+W+'×'+H+'.');
       const ac=await pickAudioCodec(ch); if (!ac) throw new Error('This browser cannot encode audio.');
       const s0=Math.round(t0*sr), s1=Math.round(t1*sr);
@@ -4721,38 +4754,45 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       vEnc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m), error:e=>encErr=e}); vEnc.configure(vc.cfg);
       const wav=ac.mux==='opus'?new Int16Array((s1-s0)*ch):null; // Opus-in-MP4 is silent in QuickTime/Photos: keep a WAV copy
       const aOut0=mkAudioOut(muxer,ac,ch,sr), aOut=(c,m)=>{ aChunks++; aOut0(c,m); };
-      say('Checking the sound encoder…'); const PR=await probeAudio(ac,abuf,s0,s1,ch,sr);
-      aEnc=new AudioEncoder({output:aOut, error:e=>encErr=e}); aEnc.configure(PR.cfg);
+      let PR=null; const encStart=async()=>{ say('Checking the sound encoder…'); PR=await probeAudio(ac,abuf,s0,s1,ch,sr); aEnc=new AudioEncoder({output:aOut, error:e=>encErr=e}); aEnc.configure(PR.cfg); };
+      if (take) await encStart();
       // a reproducible start: same seed = same edit
-      const an=mkAn(); EM.rnd=seeded(seed); if (EM.mod) EM.mod.reset(); EM.offline.on=true; EM.offline.A=an.A; EM.offline.wave=wave; EM.offline.now=0;
+      const an=mkAn(); EM.rnd=seeded(seed); if (EM.mod) EM.mod.reset(); EM.offline.on=true; EM.offline.an=an; EM.offline.A=an.A; EM.offline.wave=wave; EM.offline.now=0;
       const offBeat=an.on('beat',n=>EM.editor.onBeat(n)), offOn=an.on('onset',()=>EM.editor.onOnset());
       EM.output.resizeTo(W,H); const L=EM.editor.L; L.main=L.prev=L.ovl=null; EM.editor.cut('main'); EM.editor.cut('ovl');
       const dt=1/fps; let aPos=s0; const started=performance.now();
-      try {
-        for (let f=0; f<f1; f++){
-          if (cancel) throw new Error('cancelled'); if (encErr) throw encErr;
-          const t=f/fps, now=t*1000; EM.offline.now=now;
-          analyse(an,t,dt); EM.loop.step(now,dt);   // sampler and other per-frame tasks (the live analysis and render tasks stand aside)
-          const rate=EM.output.lastRate||1;
-          for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video') m.vt=(m.vt||0)+dt*rate;
-          if (f<f0){ EM.pipeline.compute(an.A,true); continue; }   // warm-up: analysis + edit decisions only
-          for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video'){ const d=m.el.duration||1; await seekTo(m.el,((m.vt%d)+d)%d); m.upAt=-1; }
-          EM.output.render(now, an.A);
-          const ts=Math.round((f-f0)*1e6/fps), vf=new VideoFrame(cv,{timestamp:ts,duration:Math.round(1e6/fps)});
-          vEnc.encode(vf,Object.assign({keyFrame:(f-f0)%(fps*2)===0},vc.q||{})); vf.close();
-          const aTo=Math.min(s1, s0+Math.round((f-f0+1)*sr/fps));
-          while (aPos<aTo){ const n=Math.min(4800,aTo-aPos), data=new Float32Array(n*ch);
+      const encodeAudio=async aTo=>{ while (aPos<aTo){ const n=Math.min(4800,aTo-aPos), data=new Float32Array(n*ch);
             for (let c=0;c<ch;c++) data.set(abuf.getChannelData(c).subarray(aPos,aPos+n), c*n);
             const ad=PR.fmt==='f32-planar'?new AudioData({format:'f32-planar',sampleRate:sr,numberOfFrames:n,numberOfChannels:ch,timestamp:Math.round((aPos-s0)*1e6/sr),data}):mkAD(abuf,aPos,n,ch,sr,Math.round((aPos-s0)*1e6/sr),PR.fmt);
             for (let i=0;i<data.length;i++){ const a=Math.abs(data[i]); if (a>aPeak) aPeak=a; }
             if (wav) for (let c=0;c<ch;c++) for (let i=0;i<n;i++){ const v=Math.max(-1,Math.min(1,data[c*n+i])); wav[(aPos-s0+i)*ch+c]=v<0?v*32768:v*32767; }
-            aEnc.encode(ad); ad.close(); aPos+=n; }
+            aEnc.encode(ad); ad.close(); aPos+=n; if (oc && (aPos-s0)%(sr*5)<4800) await new Promise(r=>setTimeout(r,0)); } };
+      const doFrame=async f=>{
+          if (cancel) throw new Error('cancelled'); if (encErr) throw encErr;
+          const t=f/fps, now=t*1000; EM.offline.now=now;
+          analyse(an,t,dt); EM.loop.step(now,dt);   // every per-frame task: synth, sequencers, sampler, granular, voice, mods (the live analysis and render tasks stand aside)
+          const rate=EM.output.lastRate||1;
+          for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video') m.vt=(m.vt||0)+dt*rate;
+          if (f<f0){ EM.pipeline.compute(an.A,true); return; }   // warm-up: analysis + edit decisions only
+          for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video'){ const d=m.el.duration||1; await seekTo(m.el,((m.vt%d)+d)%d); m.upAt=-1; }
+          EM.output.render(now, an.A);
+          const ts=Math.round((f-f0)*1e6/fps), vf=new VideoFrame(cv,{timestamp:ts,duration:Math.round(1e6/fps)});
+          vEnc.encode(vf,Object.assign({keyFrame:(f-f0)%(fps*2)===0},vc.q||{})); vf.close();
+          if (take) await encodeAudio(Math.min(s1, s0+Math.round((f-f0+1)*sr/fps)));
           while (vEnc.encodeQueueSize>4) await new Promise(r=>setTimeout(r,2));
           const done=f-f0+1;
           if (done%5===0 || done===total){ const el=(performance.now()-started)/1000, eta=el/done*(total-done);
-            say(`Frame ${done}/${total} · ${(done/el).toFixed(1)} fps · ${fmt(eta)} left · ${vc.mux.toUpperCase()}/${ac.mux.toUpperCase()}`, done/total); await new Promise(r=>setTimeout(r,0)); }
+            say(`Frame ${done}/${total} · ${(done/el).toFixed(1)} fps · ${fmt(eta)} left · ${vc.mux.toUpperCase()}/${ac.mux.toUpperCase()}`, done/total); await new Promise(r=>setTimeout(r,0)); } };
+      try {
+        if (take){ for (let f=0; f<f1; f++) await doFrame(f); }
+        else {
+          // the audio renders between frames: it stops at each frame's time, the frame runs (and plays its notes), then it goes on
+          let fErr=null; await doFrame(0); await EM.audio.flush();
+          for (let f=1; f<f1; f++) oc.suspend(f/fps).then(async()=>{ try{ if (!fErr){ await doFrame(f); await EM.audio.flush(); } }catch(e){ fErr=e; } oc.resume(); });
+          abuf=await oc.startRendering(); if (fErr) throw fErr; R_.lastAudio=abuf;
+          say('Encoding the sound…'); await encStart(); await encodeAudio(s1);
         }
-      } finally { offBeat(); offOn(); }
+      } finally { offBeat(); offOn(); if (oc) EM.audio.exitOffline(); }
       say('Finishing file…'); await vEnc.flush(); await aEnc.flush();
       if (!aChunks) throw new Error('the sound encoder produced nothing, so the file would be silent. Try Record video instead, or another browser.');
       muxer.finalize();
@@ -4770,13 +4810,13 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     } catch(e){ say(e.message==='cancelled'?'Render cancelled.':'Render failed: '+(e.message||e)); if (writable) try{ await writable.abort(); }catch(_){}
     } finally {
       try{ vEnc&&vEnc.state!=='closed'&&vEnc.close(); aEnc&&aEnc.state!=='closed'&&aEnc.close(); }catch(_){}
-      EM.offline.on=false; EM.offline.A=null; EM.rnd=rndWas; EM.output.resizeTo(old[0],old[1]); EM.output.restoreSize();
+      EM.audio.exitOffline(); EM.offline.on=false; EM.offline.A=null; EM.offline.an=null; EM.rnd=rndWas; EM.output.resizeTo(old[0],old[1]); EM.output.restoreSize();
       for (const m of EM.sources.pool) if (m.type==='video') m.vt=0; if (EM.editor.L.main) EM.editor.L.fadeStart=performance.now();
-      busy=false; ev.dispatchEvent(new Event('busy')); if (wasPlaying && !take) EM.track.play();
+      busy=false; ev.dispatchEvent(new Event('busy')); if (live) await EM.synth.go(); else if (wasPlaying && !take) EM.track.play();
     }
     return ok?(result||true):false;
   }
-  return { codec:{pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}, run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
+  return { codec:{pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}, get lastAudio(){ return R_.lastAudio; }, run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
 })();
 
 /* Record & render panel: the render part */
@@ -4790,8 +4830,8 @@ EM.uiRender = function(){
   R.on('info',e=>{ info.textContent=e.detail.t; if (e.detail.p!=null) bar.firstChild.style.width=(e.detail.p*100)+'%'; });
   R.on('busy',()=>{ go.disabled=R.busy; stop.disabled=!R.busy; });
   return h('div',{class:'render'},
-    h('p',{class:'sub'},'Renders every frame exactly, not in real time, and writes an MP4 with the sound mixed through the console. Same settings, pool, mixer and mappings as live. The synth plays live, so to capture the feedback loop use Record video, or record a live take and render with it.'),
-    grid(select('rnd.size'), select('rnd.fps'), select('rnd.quality'), select('rnd.sound')),
+    h('p',{class:'sub'},'Renders every frame exactly, not in real time, and writes an MP4. Same settings, pool, mixer and mappings as live, and every instrument plays in it: the synth (if it is running), sequencers, sampler, granular, West coast voice, Space & echoes and console automation, all following their modulation. No track loaded? Pick a length.'),
+    grid(select('rnd.size'), select('rnd.fps'), select('rnd.quality'), select('rnd.sound'), select('rnd.len')),
     row(h('span',{class:'lab'},'Range (s)'), start, h('span',{},'to'), end, h('span',{class:'lab'},'Seed'), seed, h('span',{class:'sub'},'same seed = same edit')),
     row(go, stop), bar, info);
 };
@@ -5316,7 +5356,7 @@ function buildAudio(){
   a.sum.connect(a.dry).connect(a.mfilt); a.sum.connect(a.shaper).connect(a.wet).connect(a.mfilt);
   a.mfilt.connect(a.master).connect(a.comp).connect(a.out).connect(EM.audio.master.in);
   a.analyser=ctx.createAnalyser(); a.analyser.fftSize=1024; a.out.connect(a.analyser);
-  a.out.connect(EM.analysis.tap('synth'));
+  a.out.connect(EM.audio.isOffline?EM.audio.offSynth:EM.analysis.tap('synth'));
   // delay
   a.dSend=G(1); a.delay=ctx.createDelay(2.5); a.dFilt=ctx.createBiquadFilter(); a.dFilt.type='bandpass'; a.dFilt.frequency.value=1800; a.dFilt.Q.value=.5;
   a.dFb=G(.4); a.dRet=G(.3);
@@ -5807,9 +5847,16 @@ $('midiOut').onchange=e=>{ if (midiOut&&A){ for (const m of A.midiPad) midiSend(
    Boot
    ============================================================ */
 load(); syncUI(); renderScenes(); useGen('orbs');
+/* offline render: a fresh copy of the synth in the render's context, playing if the synth was running; the live one is put back after */
+let offSave=null;
+EM.audio.offlineHook({
+  enter(o){ offSave={A,running,step:A?A.step:0}; A=null; running=false; EV.length=0;
+    if (o.synth||seqOpen){ A=buildAudio(); A.out.gain.value=1; }
+    if (o.synth){ running=true; A.step=0; A.nextBase=A.ctx.currentTime+.02; A.steps.length=0; } },
+  exit(){ if (!offSave) return; A=offSave.A; running=offSave.running; offSave=null; EV.length=0; } });
 return {
   S, F, PUL, PRESETS, acv, get running(){ return running; }, isRunning:()=>running,
-  startStop, tick, events, drawSource, tap, randomize, snapshot, applyState, syncUI, save, toggleWav, wavOn:()=>EM.recorder.captureOn, useCam,
+  startStop, tick, events, offStep(){ schedule(); }, drawSource, tap, randomize, snapshot, applyState, syncUI, save, toggleWav, wavOn:()=>EM.recorder.captureOn, useCam,
   setLook(v){ S.p.look=clamp(+v); save(); }, onParam, A:()=>A, out, ox, F_:F, V, TARGETS, FEATURES, DEF_P, defMaps, get src(){ return src; }, useGen, loadFile, GENS,
   /* for the Cartesian sequencer: take over a voice and play it */
   seq:{ take(w){ if (typeof w==='string') w={lead:w==='lead',pad:w==='pad',drums:w==='drums'}; seqTake.lead=!!w.lead; seqTake.pad=!!w.pad; seqTake.drums=!!w.drums; seqOpen=seqTake.lead||seqTake.pad||seqTake.drums;
@@ -5959,9 +6006,10 @@ EM.synthLoop = (function(){
     // linked scenes first (keys 1-5 in the feedback view), sound presets after the visual ones
     for (const sc of LBUILT) EM.scenes.addBuiltin(sc.name, ()=>applyLinked(sc), {group:'Linked scenes'});
     // frame tasks: synth score -> analysis values and beats (before cuts/render); synth reads the frame (after render)
-    EM.loop.add('synth-events',(now,dt)=>{ const beats=AS.events(dt); const A=EM.analysis.A; Object.assign(A, AS.PUL);
-      if (S.get('listen.beatSrc')==='synth' && AS.isRunning()) for (let i=0;i<beats.length;i++) EM.analysis.live.beat(); },{phase:12});
-    EM.loop.add('synth-look',()=>{ if (!(EM.offline&&EM.offline.on)) AS.tick(EM.output.canvas); },{phase:45});
+    EM.loop.add('synth-events',(now,dt)=>{ const off=EM.offline&&EM.offline.on; if (off) AS.offStep();
+      const beats=AS.events(dt); const A=off?EM.offline.A:EM.analysis.A; Object.assign(A, AS.PUL);
+      if (S.get('listen.beatSrc')==='synth' && AS.isRunning()) for (let i=0;i<beats.length;i++) (off?EM.offline.an:EM.analysis.live).beat(); },{phase:12});
+    EM.loop.add('synth-look',()=>{ AS.tick(EM.output.canvas); },{phase:45});
     lazyInputs(); overlay(document.getElementById('stage'));
     if (L.panes.loop) loopTab(L.panes.loop);
   }
@@ -6200,7 +6248,11 @@ async function decodeMp4(ctx, ab, maxSec){
     if (!sl.strip){ sl.strip=A.strip('smp'+(sl.i+1),{label:'Sampler '+(sl.i+1)}); sl.gate=A.ctx.createGain(); sl.gate.connect(sl.strip.input); if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); }
     return sl.gate; }
   function stopVoice(sl,t){ const v=sl.voice; if (!v) return; sl.voice=null; try{ const ct=t||EM.audio.ctx.currentTime; v.g.gain.cancelScheduledValues(ct); v.g.gain.setTargetAtTime(0,ct,.008); v.s.stop(ct+.06); }catch(e){} }
-  const audible=(sl,c)=>sl.buf && c.out!=='video' && !c.mute && c.show && !offline() && EM.audio.ctx && EM.audio.ctx.state==='running';
+  const audible=(sl,c)=>sl.buf && c.out!=='video' && !c.mute && c.show && EM.audio.ctx && EM.audio.playable();
+  // offline render: each slot gets its own strip and voices in the render's context; the live ones are put back after
+  let offSave=null;
+  EM.audio.offlineHook({ enter(){ offSave=SL.map(sl=>({strip:sl.strip,gate:sl.gate,voice:sl.voice})); for (const sl of SL){ sl.strip=null; sl.gate=null; sl.voice=null; } },
+    exit(){ if (!offSave) return; SL.forEach((sl,k)=>Object.assign(sl,offSave[k])); offSave=null; } });
   // music modes: the slice plays at Speed (backwards, stutter loops) from now
   function soundMusic(sl){
     const c=cfg(sl.i), P=sl.P; if (!audible(sl,c)) return; const ctx=EM.audio.ctx, A=Anow();
@@ -6349,7 +6401,7 @@ EM.gran = (function(){
     constructor(){ super(); this.L=null; this.R=null; this.n=0; this.lb=null; this.rb=null; this.ln=0; this.wp=0; this.filled=0;
       this.p={on:0,size:.15,dens:10,pos:0,scan:0,pitch:0,spread:0,jit:.1,width:.5,rev:0,shape:.5,a:0,b:1,live:0,freeze:0,trig:0,level:.8,bn:3};
       this.v=[]; this.next=0; this.head=0; this.burst=0; this.bnext=0; this.tick=0; this.tab=new Float32Array(1026); this.tabS=-1;
-      this.port.onmessage=e=>{ const d=e.data;
+      this.port.onmessage=e=>{ const d=e.data; if (d.ack) this.port.postMessage({ack:d.ack});
         if (d.L){ this.L=d.L; this.R=d.R||d.L; this.n=d.L.length; this.head=0; }
         if (d.clear){ this.L=null; this.n=0; }
         if (d.liveLen){ this.ln=d.liveLen|0; this.lb=new Float32Array(this.ln); this.rb=new Float32Array(this.ln); this.wp=0; this.filled=0; }
@@ -6403,8 +6455,8 @@ EM.gran = (function(){
       strip=A.strip('gran',{label:'Granular',dest:'post'}); node.connect(strip.input);
       A.master.out.connect(node);                                       // Live hears the rig (without the granular itself)
       const d=ctx.createDelay(.05); d.delayTime.value=.01; fbG=ctx.createGain(); fbG.gain.value=0; strip.out.connect(d); d.connect(fbG); fbG.connect(node); // Feedback
-      node.port.onmessage=e=>{ const m=e.data; vis.g=m.g; vis.n=m.n; vis.count=m.count; vis.head=m.head; vis.filled=m.filled; if (m.peaks) live.peaks=m.peaks; };
-      node.port.postMessage({liveLen:Math.round(S.get('gran.liveLen')*ctx.sampleRate)});
+      node.port.onmessage=e=>{ const m=e.data; if (m.ack) return EM.audio.ack(m.ack); vis.g=m.g; vis.n=m.n; vis.count=m.count; vis.head=m.head; vis.filled=m.filled; if (m.peaks) live.peaks=m.peaks; };
+      EM.audio.send(node,{liveLen:Math.round(S.get('gran.liveLen')*ctx.sampleRate)});
       if (reel) sendReel(); sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
       return node; })();
     return ready;
@@ -6425,7 +6477,7 @@ EM.gran = (function(){
     if (S.get('gran.live')) S.set('gran.live',false);
     sendReel(); say(name+' · '+reel.dur.toFixed(1)+' s · '+reel.splices.length+' splices'); ev.dispatchEvent(new Event('reel'));
   }
-  function sendReel(){ if (node&&reel) node.port.postMessage({L:reel.L.slice(),R:reel.R.slice()}); }
+  function sendReel(){ if (node&&reel) EM.audio.send(node,{L:reel.L.slice(),R:reel.R.slice()}); }
   async function load(f){ say('Reading '+f.name+'…'); await ensure(); const ab=await f.arrayBuffer(); const b=await (EM.sampler&&EM.sampler.decodeAny?EM.sampler.decodeAny(EM.audio.ctx,ab,60):EM.audio.ctx.decodeAudioData(ab)).catch(()=>null);
     if (!b){ say("That file's sound couldn't be read."); return; } setReel(b,f.name.replace(/\.[^.]+$/,'')); }
   async function fromTrack(){ await ensure(); if (!EM.track.file){ say('Load a track first (Music, at the top).'); return; } say('Reading the track…');
@@ -6444,7 +6496,7 @@ EM.gran = (function(){
     setReel(b,'Starter reel'); }
   function addSplice(){ if (!reel) return; const f=Math.max(.001,Math.min(.999,vis.head||0)); if (reel.splices.some(x=>Math.abs(x-f)<.01)) return; reel.splices.push(f); reel.splices.sort((a,b)=>a-b); ev.dispatchEvent(new Event('reel')); }
   function clearSplices(){ if (!reel) return; reel.splices=[0]; ev.dispatchEvent(new Event('reel')); }
-  function clear(){ reel=null; if (node) node.port.postMessage({clear:1}); ev.dispatchEvent(new Event('reel')); say('Reel unloaded.'); }
+  function clear(){ reel=null; if (node) EM.audio.send(node,{clear:1}); ev.dispatchEvent(new Event('reel')); say('Reel unloaded.'); }
   function range(){ if (!reel) return [0,1]; const sp=reel.splices, i=Math.min(sp.length-1,Math.floor(S.get('gran.splice')*sp.length)); return [sp[i], sp[i+1]??1, i]; }
 
   /* ---- per frame: parameters (modulated values) to the worklet, triggers ---- */
@@ -6452,14 +6504,18 @@ EM.gran = (function(){
     if (!node) return; const g=k=>S.get('gran.'+k), [a,b]=range(), trig=g('trig');
     const p={on:g('on')?1:0, size:sizeS(g('size')), dens:densHz(g('dens')), pos:g('pos'), scan:g('scan'), pitch:g('quant')?Math.round(g('pitch')):g('pitch'), spread:g('spread'), jit:g('jit'),
       width:g('width'), rev:g('rev'), shape:+g('shape').toFixed(2), a, b, live:g('live')?1:0, freeze:g('freeze')?1:0, trig:trig==='none'||trig==='free'?0:1, level:g('level'), bn:burstN(g('burst'))};
-    const js=JSON.stringify(p); if (js!==sent){ sent=js; node.port.postMessage({p}); }
+    const js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); }
     fbG.gain.setTargetAtTime(p.on&&p.live?g('fb'):0, EM.audio.ctx.currentTime, .05);
-    if (p.on && p.trig && !(EM.offline&&EM.offline.on)){ const v=EM.audio.sig(trig); if (armed && v>.55){ armed=false; node.port.postMessage({burst:p.bn}); } else if (v<.35) armed=true; }
+    if (p.on && p.trig){ const v=EM.audio.sig(trig); if (armed && v>.55){ armed=false; EM.audio.send(node,{burst:p.bn}); } else if (v<.35) armed=true; }
   }
   EM.loop.add('gran', step, {phase:30});
+  // offline render: a fresh granular in the render's context (reel resent; Live listens to the render's mix); the live one is put back after
+  let offSave=null;
+  EM.audio.offlineHook({ async enter(){ offSave={node,strip,fbG,ready}; node=strip=fbG=ready=null; sent=''; if (S.get('gran.on')) await ensure(); },
+    exit(){ if (!offSave) return; ({node,strip,fbG,ready}=offSave); offSave=null; sent=''; } });
   S.on('gran.on', v=>{ if (v) ensure().then(()=>{ if (!reel && !S.get('gran.live')) starter(); }); });
   S.on('gran.live', v=>{ if (v) ensure().then(()=>say('Live: grains from the last '+S.get('gran.liveLen')+' s of the rig. Feedback sends the granular back in.')); });
-  S.on('gran.liveLen', v=>{ if (node) node.port.postMessage({liveLen:Math.round(v*EM.audio.ctx.sampleRate)}); });
+  S.on('gran.liveLen', v=>{ if (node) EM.audio.send(node,{liveLen:Math.round(v*EM.audio.ctx.sampleRate)}); });
 
   /* 🎲: brings the granular into the chain with new settings (and a reel if it has none) */
   const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
@@ -6521,14 +6577,17 @@ EM.cart = (function(){
 
   function make(i){
     const g=p=>S.get(P(i,p));
-    const st={x:0,y:0,dx:1,dy:1,px:0,py:0,xHi:false,yHi:false,gate:0,cell:0,fired:0,xc:0,note:0,mod:0}; let V=null;
+    const ST0={x:0,y:0,dx:1,dy:1,px:0,py:0,xHi:false,yHi:false,gate:0,cell:0,fired:0,xc:0,note:0,mod:0}, st=Object.assign({},ST0); let V=null, offSave=null;
+    // offline render: its own voice in the render's context, starting from the first step; the live one is put back after
+    EM.audio.offlineHook({ enter(){ offSave={V,st:Object.assign({},st)}; V=null; Object.assign(st,ST0); if (g('on')&&g('show')&&g('target')==='own') voice(); },
+      exit(){ if (!offSave) return; V=offSave.V; Object.assign(st,offSave.st); offSave=null; } });
     const midiOf=n=>{ const k=key(), d=n+(+g('trans')||0), L=k.sc.length, o=Math.floor(d/L); return 48+k.root+12*(k.oct+(+g('oct')||0))+12*o+k.sc[((d%L)+L)%L]; };
     const noteName=n=>{ const m=midiOf(n); return NAMES[m%12]+(Math.floor(m/12)-1); };
     const padLabel=s=>{ const tg=g('target'); if (tg==='drums') return ''; if (tg==='pad'){ const k=key(), d=s.n+(+g('trans')||0), L=k.sc.length; return ['i','ii','iii','iv','v','vi','vii'][((d%L)+L)%L]||String(d); } return noteName(s.n); };
     function voice(){ const A=EM.audio; if (!A.ctx) return null; if (V) return V; const c=A.ctx;
       V={o:c.createOscillator(), f:c.createBiquadFilter(), g:c.createGain()}; V.o.type=g('wave'); V.f.type='lowpass'; V.g.gain.value=0;
       V.o.connect(V.f); V.f.connect(V.g); V.strip=A.strip('cart'+i,{label:'Sequencer '+i}); V.g.connect(V.strip.input); V.o.start(); if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); return V; }
-    function play(s){ const A=EM.audio; if (!A.ctx||A.ctx.state!=='running'||(EM.offline&&EM.offline.on)) return;
+    function play(s){ const A=EM.audio; if (!A.ctx||!A.playable()) return;
       const tg=g('target'), X=EM.AS&&EM.AS.seq, dk=+g('dec'), lv=Math.min(1,+g('level')*1.3), tone=Math.max(0,Math.min(1,+g('cut')+(+g('modcut'))*(s.m-.5)));
       if (tg==='lead'&&X){ X.lead(midiOf(s.n), .35+.65*lv, .08+dk*dk*1.6, tone); return; }
       if (tg==='pad'&&X){ X.pad(s.n+(+g('trans')||0)); return; }
@@ -6625,7 +6684,7 @@ EM.voice = (function(){
     constructor(){ super(); this.sr=sampleRate; this.v=[]; for (let i=0;i<4;i++) this.v.push({f:220,pc:0,pm:0,env:0,a:0,s1:0,s2:0,vel:0,dec:.3,tone:.6,pan:0}); this.k=0;
       this.T=new Float32Array(257); this.T2=new Float32Array(257); this.tx=1; for (let i=0;i<257;i++){ this.T[i]=this.T2[i]=Math.sin(i/256*6.2832); }
       this.p={on:0,wave:'fm',ratio:2,index:.35,ring:0,fold:.3,sym:0,res:.2,gate:'both',drone:0,tone:.6,spread:.4,level:.7};
-      this.port.onmessage=e=>{ const d=e.data; if (d.p) this.p=d.p;
+      this.port.onmessage=e=>{ const d=e.data; if (d.ack) this.port.postMessage({ack:d.ack}); if (d.p) this.p=d.p;
         if (d.table){ this.T2.set(this.T); for (let i=0;i<256;i++) this.T[i]=d.table[i]; this.T[256]=this.T[0]; this.tx=0; }
         if (d.note){ const v=this.v[this.k]; this.k=(this.k+1)&3; v.f=440*Math.pow(2,(d.note-69)/12); v.vel=d.vel; v.dec=d.dec; v.tone=d.tone; v.a=1; v.pan=(this.k%2?1:-1)*(.3+.7*((this.k>>1)&1)); } };
     }
@@ -6660,7 +6719,7 @@ EM.voice = (function(){
       const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
       try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
       node=new AudioWorkletNode(ctx,'em-voice',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
-      strip=A.strip('wcv',{label:'West coast'}); node.connect(strip.input); sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
+      strip=A.strip('wcv',{label:'West coast'}); node.connect(strip.input); node.port.onmessage=e=>{ if (e.data&&e.data.ack) EM.audio.ack(e.data.ack); }; sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
       return node; })();
     return ready;
   }
@@ -6680,22 +6739,26 @@ EM.voice = (function(){
     return 48+k.root+12*(k.oct+(+S.get('wcv.oct')||0))+12*o+k.sc[((d%L)+L)%L]; };
   function note(midi, vel=.8, dec, tone){
     if (!node){ if (S.get('wcv.on')) ensure(); return; }
-    node.port.postMessage({note:midi, vel:Math.max(.05,Math.min(1,vel)), dec:dec==null?S.get('wcv.decay'):(S.get('wcv.decay')*.5+dec*.5), tone:tone==null?S.get('wcv.tone'):(S.get('wcv.tone')*.5+tone*.5)});
+    EM.audio.send(node,{note:midi, vel:Math.max(.05,Math.min(1,vel)), dec:dec==null?S.get('wcv.decay'):(S.get('wcv.decay')*.5+dec*.5), tone:tone==null?S.get('wcv.tone'):(S.get('wcv.tone')*.5+tone*.5)});
   }
   function playing(){ return EM.cart && EM.cart.seqs.some(q=>S.get(EM.cart.P(q.i,'on'))&&S.get(EM.cart.P(q.i,'show'))&&S.get(EM.cart.P(q.i,'target'))==='voice'); }
   function step(now){
     if (!node) return; const g=k=>S.get('wcv.'+k), on=g('on');
     const ratio=g('whole')?Math.max(.5,Math.round(g('ratio')*2)/2):g('ratio');
     const p={on:on?1:0, wave:g('wave'), ratio, index:g('index'), ring:g('ring'), fold:g('fold'), sym:g('sym'), res:g('res'), gate:g('gate'), drone:g('drone')?1:0, tone:g('tone'), spread:g('spread'), level:g('level')};
-    const js=JSON.stringify(p); if (js!==sent){ sent=js; node.port.postMessage({p}); }
-    if (!on || (EM.offline&&EM.offline.on)) return;
-    if (p.wave==='table' && now-lastTab>110){ lastTab=now; rowPos=g('rscan')>0?(rowPos+g('rscan')*.03)%1:g('row'); if (readRow()) node.port.postMessage({table}); }
+    const js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); }
+    if (!on) return;
+    if (p.wave==='table' && now-lastTab>110){ lastTab=now; rowPos=g('rscan')>0?(rowPos+g('rscan')*.03)%1:g('row'); if (readRow()) EM.audio.send(node,{table}); }
     const trig=g('trig'); if (!trig||trig==='none'||playing()) return;   // a sequencer playing it takes over
     const v=EM.audio.sig(trig);
     if (armed && v>.55){ armed=false; const n=Math.round(EM.audio.sig(g('pitch'))*(3+g('range')*11)); note(midiOfDeg(n), .55+.45*Math.min(1,EM.audio.sig('level')*2+.3)); }
     else if (v<.35) armed=true;
   }
   EM.loop.add('wcv', step, {phase:31});
+  // offline render: a fresh voice in the render's context; the live one is put back after
+  let offSave=null;
+  EM.audio.offlineHook({ async enter(){ offSave={node,strip,ready,armed,lastTab,rowPos}; node=strip=ready=null; sent=''; armed=true; lastTab=0; if (S.get('wcv.on')) await ensure(); },
+    exit(){ if (!offSave) return; ({node,strip,ready,armed,lastTab,rowPos}=offSave); offSave=null; sent=''; } });
   S.on('wcv.on', v=>{ if (v) ensure(); });
 
   /* 🎲 */
@@ -7436,8 +7499,8 @@ EM.tour = (function(){
     record:{name:'Record & render',sub:'Save a video or WAV',steps:[
       {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp; for the cleanest file use Render below.</p>`},
       {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
-      {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
-      {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
+      {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
+      {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
   const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','space','visuals','key','fstore','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
