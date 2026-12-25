@@ -939,9 +939,9 @@ EM.space = (function(){
       set('tex.width',R(.5,1)); set('tex.mod',R(0,.6)); set('tex.mix',R(.15,.45));
       link('space.tex.morph',.4,MODS,[.2,.5],0,1,.01); set('tex.on',true); },
   };
-  function randomize(u){ ensure(); RND[u](); }
+  function randomize(u){ RND[u](); }
   /* everything: keeps the units that are on, and brings each of the others in sometimes */
-  function randomizeAll(force){ ensure(); let n=0;
+  function randomizeAll(force){ let n=0;
     for (const [u,ch] of [['tex',.55],['echo',.45],['flt',.3]]) if (force||S.get('space.'+u+'.on')||Math.random()<ch){ RND[u](); n++; }
     if (force&&!n) RND.tex(); }
   return { ensure, randomize, randomizeAll, params, FT, SYNC, get node(){ return node; } };
@@ -6517,7 +6517,7 @@ EM.gran = (function(){
         if (d.L){ this.L=d.L; this.R=d.R||d.L; this.n=d.L.length; this.head=0; }
         if (d.clear){ this.L=null; this.n=0; }
         if (d.liveLen){ this.ln=d.liveLen|0; this.lb=new Float32Array(this.ln); this.rb=new Float32Array(this.ln); this.wp=0; this.filled=0; }
-        if (d.p) Object.assign(this.p,d.p);
+        if (d.p){ Object.assign(this.p,d.p); const n=d.p.liveLen|0; if (n>0 && (n!==this.ln || !this.lb)){ this.ln=n; this.lb=new Float32Array(n); this.rb=new Float32Array(n); this.wp=0; this.filled=0; } }
         if (d.burst) this.burst=Math.min(64,this.burst+d.burst); }; }
     mkTab(){ const s=this.p.shape, T=this.tab; this.tabS=s;
       for (let i=0;i<=1024;i++){ const x=i/1024, hann=.5-.5*Math.cos(6.283185307*x); let y;
@@ -6615,7 +6615,7 @@ EM.gran = (function(){
   function step(){
     if (!node) return; const g=k=>S.get('gran.'+k), [a,b]=range(), trig=g('trig');
     const p={on:g('on')?1:0, size:sizeS(g('size')), dens:densHz(g('dens')), pos:g('pos'), scan:g('scan'), pitch:g('quant')?Math.round(g('pitch')):g('pitch'), spread:g('spread'), jit:g('jit'),
-      width:g('width'), rev:g('rev'), shape:+g('shape').toFixed(2), a, b, live:g('live')?1:0, freeze:g('freeze')?1:0, trig:trig==='none'||trig==='free'?0:1, level:g('level'), bn:burstN(g('burst'))};
+      width:g('width'), rev:g('rev'), shape:+g('shape').toFixed(2), a, b, live:g('live')?1:0, freeze:g('freeze')?1:0, trig:trig==='none'||trig==='free'?0:1, level:g('level'), bn:burstN(g('burst')), liveLen:Math.round(g('liveLen')*EM.audio.ctx.sampleRate)};
     const js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); }
     fbG.gain.setTargetAtTime(p.on&&p.live?g('fb'):0, EM.audio.ctx.currentTime, .05);
     if (p.on && p.trig){ const v=EM.audio.sig(trig); if (armed && v>.55){ armed=false; EM.audio.send(node,{burst:p.bn}); } else if (v<.35) armed=true; }
@@ -7185,6 +7185,8 @@ EM.uiGran = (function(){
     else { x.fillStyle='#8a857a'; x.font=(12*dpr)+'px '+getComputedStyle(document.body).fontFamily; x.fillText(liveOn?'Listening to the rig…':'No reel yet: Starter reel, Load sound, From the track or Live',8*dpr,H/2+4*dpr); }
     if (!liveOn && reel){ x.fillStyle='#ff8a1e'; for (const f of reel.splices){ x.fillRect(f*W-dpr/2,0,Math.max(1,dpr),H); x.beginPath(); x.moveTo(f*W,0); x.lineTo(f*W+5*dpr,0); x.lineTo(f*W,6*dpr); x.fill(); } }
     if (liveOn){ const f=G.vis.filled||0; if (f<1){ x.fillStyle='#000a'; x.fillRect(0,0,(1-f)*W,H); } x.fillStyle='#ff3b30'; x.fillRect(W-2*dpr,0,2*dpr,H); }
+    if (liveOn && !(G.vis.filled>0)){ x.fillStyle='#cfc9b8'; x.font=(12*dpr)+'px '+getComputedStyle(document.body).fontFamily;
+      x.fillText(EM.audio.master&&EM.audio.master.peak>-60?'Waiting for the rig\u2019s sound…':'Live hears the rig: start the loop (Space), a track, a sequencer or the voice',8*dpr,H/2+4*dpr); }
     else if (reel&&S.get('gran.on')){ x.fillStyle='#ff3b30'; x.fillRect((G.vis.head||0)*W-dpr,0,2*dpr,H); }
     const g=G.vis.g||[]; x.fillStyle='#fff6d6';
     for (let i=0;i<g.length;i++){ const y=H*(.15+.7*((i*0.618)%1)); x.globalAlpha=.85; x.beginPath(); x.arc(g[i]*W,y,2.2*dpr,0,6.283); x.fill(); } x.globalAlpha=1;
