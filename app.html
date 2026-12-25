@@ -237,6 +237,18 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .cpad.g b{color:#ffb347;text-shadow:0 0 6px #ff8a1e88}
 .cpad.now{outline:2px solid #ff8a1e;outline-offset:1px;box-shadow:0 0 calc(4px + var(--glow,0)*18px) #ff8a1ecc,inset 0 0 calc(var(--glow,0)*24px) #ff8a1e88}
 @media (pointer:coarse){.cpad b{font-size:14px}}
+
+.cpad .lanes{display:none;position:absolute;inset:6px 6px 12px;grid-template-columns:1fr 1fr;gap:4px}
+.cgrid.drums .cpad .lanes{display:grid}
+.cgrid.drums .cpad b{display:none}
+.cpad .lane{display:flex;align-items:center;justify-content:center;border-radius:3px;font:11px var(--f-led,monospace);color:#6d685e;background:#0b0b0a;box-shadow:inset 0 1px 2px #000;cursor:pointer}
+.cpad .lane.on{color:#111;background:radial-gradient(circle at 50% 40%,#ffd08a,#ff8a1e 75%);box-shadow:0 0 6px #ff8a1e99}
+.cgrid.drums .cpad{aspect-ratio:1.1}
+@media (pointer:coarse){.cpad .lane{font-size:12px}}
+
+.ccard{margin:6px 0 14px;padding-top:6px;border-top:1px dashed #00000040}
+.ccard:first-of-type{border-top:0}
+.ccard .slothead{margin:0 0 6px;font:13px var(--f-title,inherit);letter-spacing:.12em;text-transform:uppercase}
 </style></head>
 <body>
 <script>
@@ -322,7 +334,7 @@ EM.mod = (function(){
     sNote:'Synth notes',sKick:'Synth kick',sSnare:'Synth snare',sHat:'Synth hats',sChord:'Synth chord',sScan:'Synth scan line',lfoSlow:'LFO slow',lfoFast:'LFO fast',rand:'Random per beat'};
   const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
     motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
-  const SEQ={qNote:'Note',qGate:'Gate',qMod:'Mod row',qX:'X position',qY:'Y position'}; // from the cartesian sequencer
+  const SEQ={}; for (let i=1;i<=4;i++){ SEQ['q'+i+'Note']=i+' · Note'; SEQ['q'+i+'Gate']=i+' · Gate'; SEQ['q'+i+'Mod']=i+' · Mod row'; } // from the cartesian sequencers (qNote, qGate… still work for sequencer 1)
   const TYPES={off:'Off',lfo:'LFO',random:'Random (smooth / stepped)',drift:'Drift (Perlin)',turing:'Turing machine',ball:'Bouncing ball',pendulum:'Pendulum',
     logistic:'Logistic map (chaos)',euclid:'Euclidean rhythm',prob:'Probability gate',cell:'Cellular automaton',env:'Envelope (rise / fall)',
     slew:'Slew (follow an input)',sh:'Sample & hold',gate:'Comparator (gate)',quant:'Quantizer (steps)'};
@@ -5187,15 +5199,20 @@ function schedule(){
   }
 }
 let chordDeg=0, cycleIdx=0;
+// the Cartesian sequencer can take over a voice: the picture's score stops playing it and the sequencer plays it instead
+const seqTake={lead:false, pad:false, drums:false}; let seqOpen=false;
 function doStep(i,t){
   const n=+S.p.steps, col=colFor(i,n);
   A.steps.push({t,col,n}); if (A.steps.length>64) A.steps.shift();
   if (i%4===0) EV.push({t,type:'beat'});
-  if (i%16===0) changeChord(t);
-  if (S.p['arp.on']) arpStep(col,n,t);
-  if (S.p['drum.on']) drumStep(i,col,n,t);
+  if (i%16===0 && !seqTake.pad) changeChord(t);
+  if (S.p['arp.on'] && !seqTake.lead) arpStep(col,n,t);
+  if (S.p['drum.on'] && !seqTake.drums) drumStep(i,col,n,t);
   if (EM.sampler) EM.sampler.step(i,col,n,t);
 }
+function chordTo(deg,t){ const sc=SCALES[S.p.scale]||SCALES.minor, n=sc.length; deg=((deg%n)+n)%n; chordDeg=deg; const b=baseMidi()-12;
+  const notes=[degMidi(deg,b),degMidi(deg+2,b),degMidi(deg+4,b), S.p['pad.sev']?degMidi(deg+6,b):degMidi(deg+7,b)], tc=.005+S.p['pad.glide']*S.p['pad.glide']*.6;
+  A.pad.oscs.forEach((o,j)=>{ o.frequency.setTargetAtTime(mtof(notes[j>>1]), t, tc); }); PUL.sChord=deg/Math.max(1,n-1); }
 function changeChord(t){
   if (S.p.autoKey && F.sat>.12){ const k=Math.round(F.hue*12)%12; if (k!==+S.p.key){ S.p.key=k; $('keySel').value=k; } }
   const sc=SCALES[S.p.scale]||SCALES.minor, n=sc.length;
@@ -5379,12 +5396,12 @@ function scanPos(){
 }
 function updateAudio(sp){
   const ct=A.ctx.currentTime, T=(p,v,tc=.06)=>p.setTargetAtTime(v,ct,tc);
-  T(A.bus.arp.gain, S.p['arp.on']?V['arp.level']*.9:0);
-  T(A.bus.pad.gain, S.p['pad.on']?V['pad.level']*.7:0, .2);
+  T(A.bus.arp.gain, (S.p['arp.on']||seqTake.lead)?V['arp.level']*.9:0);
+  T(A.bus.pad.gain, (S.p['pad.on']||seqTake.pad)?V['pad.level']*.7:0, .2);
   T(A.pad.filt.frequency, 120*Math.pow(60,V['pad.cutoff']), .15);
   const det=V['pad.width']*28; A.pad.oscs.forEach((o,j)=>T(o.detune,(j%2?det:-det)+(j>>1)*1.5,.2));
   if (A.pad.pans) A.pad.pans.forEach((pn,j)=>T(pn.pan,(j%2?1:-1)*Math.min(.9,V['pad.width']*(S.p['pad.wave'].startsWith('em-')?1.1:.6)),.2));
-  T(A.bus.drum.gain, S.p['drum.on']?V['drum.level']:0);
+  T(A.bus.drum.gain, (S.p['drum.on']||seqTake.drums)?V['drum.level']:0);
   T(A.bus.noise.gain, S.p['noise.on']?V['noise.level']*.35:0, .1);
   T(A.nFilt.frequency, 150*Math.pow(60,V['noise.freq']), .1);
   T(A.dRet.gain, V['fx.delay']*.9); T(A.dFb.gain, V['fx.feedback']*.88, .1);
@@ -5459,7 +5476,7 @@ function tick(vis){
   computeMaps();
   const sp=scanPos(); PUL.sScan=sp?sp.x:0;
   R.scan=F.scan=sp?(S.p.scan==='tb'?region(0,1,sp.x,sp.x+1/AH):region(sp.x,sp.x+1/AW,0,1)).L:F.bright;
-  if (A&&running) updateAudio(sp);
+  if (A&&(running||seqOpen)) updateAudio(sp);
   // score overlay, drawn on its own canvas over the visuals (never fed back into the analysis)
   if (out.width!==W||out.height!==H){ out.width=W; out.height=H; }
   ox.clearRect(0,0,W,H);
@@ -5617,6 +5634,13 @@ return {
   S, F, PUL, PRESETS, acv, get running(){ return running; }, isRunning:()=>running,
   startStop, tick, events, drawSource, tap, randomize, snapshot, applyState, syncUI, save, toggleWav, wavOn:()=>EM.recorder.captureOn, useCam,
   setLook(v){ S.p.look=clamp(+v); save(); }, onParam, A:()=>A, out, ox, F_:F, V, TARGETS, FEATURES, DEF_P, defMaps, get src(){ return src; }, useGen, loadFile, GENS,
+  /* for the Cartesian sequencer: take over a voice and play it */
+  seq:{ take(w){ if (typeof w==='string') w={lead:w==='lead',pad:w==='pad',drums:w==='drums'}; seqTake.lead=!!w.lead; seqTake.pad=!!w.pad; seqTake.drums=!!w.drums; seqOpen=seqTake.lead||seqTake.pad||seqTake.drums;
+      if (seqOpen && !A) A=buildAudio(); if (A && !running){ const ct=A.ctx.currentTime; A.out.gain.cancelScheduledValues(ct); A.out.gain.setTargetAtTime(seqOpen?1:0,ct,.03); } },
+    midi:(deg,oct)=>{ const b=baseMidi()+12*(oct||0); return degMidi(deg,b); },
+    lead(m,vel,dur,tone){ if (!A) return; const t=A.ctx.currentTime+.01; arpNote(t,m,vel,(Math.random()-.5)*.3,tone,dur); midiNote(0,m,Math.round(vel*110),t,dur); },
+    pad(deg){ if (!A) return; chordTo(deg,A.ctx.currentTime+.01); },
+    drum(k,v){ if (!A) return; const t=A.ctx.currentTime+.01, tune=S.p['drum.tune']; if (k===0) playKick(t,v,tune); else if (k===1) playSnare(t,v,tune); else playHat(t,v,k===3); midiNote(9,[36,38,42,46][k],Math.round(v*120),t,.1); } },
   /* for the Sampler's picture-played modes */
   pic:{ ZMG, AN, R, F, slice, hit:(...a)=>{ if (A) hit(...a); }, stepDur, get A(){ return A; }, get running(){ return running; }, midi:(ch,n,v,t,dur)=>midiNote(ch,n,v,t,dur),
     when(q){ const ct=A.ctx.currentTime; if (!q) return ct+.01; const d=stepDur(); let t=A.nextBase; while (t-d>ct+.01) t-=d; return t; }, get scanTB(){ return S.p.scan==='tb'; } },
@@ -5739,7 +5763,7 @@ EM.synthLoop = (function(){
       av.style.width=(avS*100).toFixed(0)+'%'; va.style.width=(vaS*100).toFixed(0)+'%'; },{phase:90,every:3});
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
-  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart && (EM.state.get('seq.on')||Math.random()<.35)) EM.cart.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -6282,80 +6306,114 @@ EM.gran = (function(){
 })();
 
 /* ---- synth/cart.js ---- */
-/* Electric Mountain next · synth/cart.js — Cartesian sequencer (in the spirit of a René-style module).
-   A 4×4 grid; each step has a note (scale degree in the synth's key), a gate and a mod value.
-   Modes: Raster (left to right, row by row), X / Y (two clocks move the two axes on their own) or Addressed
-   (any two signals, e.g. light X / Y or two modulators, pick the cell; the X clock plays it).
-   Clocks are beat divisions or any signal. Directions per axis: forward, back, ping-pong, random.
-   It plays its own small voice (wave, octave, filter, decay, glide) on its own console channel, and sends
-   qNote, qGate, qMod, qX, qY into the signal bus so mappings, Assign mod and automation can follow it. */
+/* Electric Mountain next · synth/cart.js — Cartesian sequencers (in the spirit of a René-style module). Up to four.
+   Each: a 4×4 grid; every step has a note (scale degree in the synth's key), a gate, a mod value and a drum set.
+   Modes: Raster (row by row), X / Y (two clocks move the two axes on their own) or Addressed (any two signals pick
+   the cell; the X clock plays it). Clocks are beat divisions or any signal. Directions per axis.
+   Plays: its own small voice (own console channel), or takes over one of the audio synth's voices: drums (kick /
+   snare / hat / open hat per step, mod row = accent), score lead, or pad chords. A taken voice stops following the
+   picture's score. Outputs q{i}Note, q{i}Gate, q{i}Mod into the signal bus (sequencer 1 also as qNote/qGate/qMod/qX/qY). */
 EM.cart = (function(){
-  const S=EM.state, D=(p,v,m)=>S.define('seq.'+p,v,m);
-  const START=[0,2,4,7, 3,5,4,2, 0,7,6,4, 2,4,1,0].map((n,i)=>({n, g:![5,10,14].includes(i), m:+((i%4)/3).toFixed(2)}));
-  D('on',false,{label:'Sequencer on'}); D('steps',START,{label:'Sequencer steps'});
-  D('mode','raster',{label:'Mode',options:{raster:'Raster (row by row)',xy:'X / Y (two clocks)',address:'Addressed by signals'}});
-  D('xclk','0.5',{label:'X clock'}); D('yclk','1',{label:'Y clock'});
-  D('xdir','fwd',{label:'X direction',options:{fwd:'Forward',back:'Back',pp:'Ping-pong',rnd:'Random'}}); D('ydir','fwd',{label:'Y direction',options:{fwd:'Forward',back:'Back',pp:'Ping-pong',rnd:'Random'}});
-  D('xsrc','cx',{label:'X follows'}); D('ysrc','cy',{label:'Y follows'});
-  D('wave','sawtooth',{label:'Wave',options:{sawtooth:'Saw',square:'Square',triangle:'Triangle',sine:'Sine'}});
-  D('oct',0,{min:-2,max:2,step:1,label:'Octave'}); D('trans',0,{min:-7,max:7,step:1,label:'Transpose (scale steps)'});
-  D('cut',.45,{min:0,max:1,step:.01,label:'Filter'}); D('res',.3,{min:0,max:1,step:.01,label:'Resonance'}); D('modcut',.3,{min:-1,max:1,step:.01,label:'Mod row → filter'});
-  D('dec',.3,{min:0,max:1,step:.01,label:'Decay'}); D('glide',0,{min:0,max:1,step:.01,label:'Glide'}); D('prob',1,{min:0,max:1,step:.01,label:'Gate chance'});
-  D('level',.6,{min:0,max:1.2,step:.01,label:'Level'});
+  const S=EM.state, N=4;
+  // d = drums on a step: 1 kick, 2 snare, 4 hat, 8 open hat
+  const GROOVE=[5,0,4,0, 6,0,4,1, 5,0,5,0, 6,0,8,0];
+  const START=[0,2,4,7, 3,5,4,2, 0,7,6,4, 2,4,1,0].map((n,i)=>({n, g:![5,10,14].includes(i), m:+((i%4)/3).toFixed(2), d:GROOVE[i]}));
+  const DIRS={fwd:'Forward',back:'Back',pp:'Ping-pong',rnd:'Random'};
+  const TARGETS={own:'Its own voice',drums:'Synth: drums',lead:'Synth: score lead',pad:'Synth: pad chords'};
+  const P=(i,p)=>'seq.s'+i+'.'+p;
+  for (let i=1;i<=N;i++){ const D=(p,v,m)=>S.define(P(i,p),v,m);
+    D('show',i===1,{label:'Show sequencer '+i}); D('on',false,{label:'Sequencer '+i+' on'}); D('steps',START,{label:'Sequencer '+i+' steps'});
+    D('target','own',{label:'Plays',options:TARGETS});
+    D('mode','raster',{label:'Mode',options:{raster:'Raster (row by row)',xy:'X / Y (two clocks)',address:'Addressed by signals'}});
+    D('xclk','0.5',{label:'X clock'}); D('yclk','1',{label:'Y clock'}); D('xdir','fwd',{label:'X direction',options:DIRS}); D('ydir','fwd',{label:'Y direction',options:DIRS});
+    D('xsrc','cx',{label:'X follows'}); D('ysrc','cy',{label:'Y follows'});
+    D('wave','sawtooth',{label:'Wave',options:{sawtooth:'Saw',square:'Square',triangle:'Triangle',sine:'Sine'}});
+    D('oct',0,{min:-2,max:2,step:1,label:'Octave'}); D('trans',0,{min:-7,max:7,step:1,label:'Transpose (scale steps)'});
+    D('cut',.45,{min:0,max:1,step:.01,label:'Filter'}); D('res',.3,{min:0,max:1,step:.01,label:'Resonance'}); D('modcut',.3,{min:-1,max:1,step:.01,label:'Mod row → filter'});
+    D('dec',.3,{min:0,max:1,step:.01,label:'Decay'}); D('glide',0,{min:0,max:1,step:.01,label:'Glide'}); D('prob',1,{min:0,max:1,step:.01,label:'Gate chance'});
+    D('level',.6,{min:0,max:1.2,step:.01,label:'Level'}); }
+  // settings from the single-sequencer version (live for a few hours on 2026-12-25) move to sequencer 1
+  if (S.raw('seq.steps')!==undefined && !EM.store.get('em2-seq-moved')){ EM.store.set('em2-seq-moved',1); for (const p of ['on','steps','target','mode','xclk','yclk','xdir','ydir','xsrc','ysrc','wave','oct','trans','cut','res','modcut','dec','glide','prob','level']){ const v=S.raw('seq.'+p); if (v!==undefined) S.set(P(1,p),v); } }
+
   const DIVS={'0.25':'1/16','0.5':'1/8','1':'1 beat','2':'2 beats','4':'1 bar'};
-  const clockOpts=(extra)=>Object.assign({},extra||{},DIVS,...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none').map(([k,v])=>({[k]:'On '+v})));
+  const clockOpts=()=>Object.assign({},DIVS,...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none').map(([k,v])=>({[k]:'On '+v})));
   const SC={'minor':[0,2,3,5,7,8,10],'major':[0,2,4,5,7,9,11],'dorian':[0,2,3,5,7,9,10],'phrygian':[0,1,3,5,7,8,10],'lydian':[0,2,4,6,7,9,11],'mixolydian':[0,2,4,5,7,9,10],
     'harmonic minor':[0,2,3,5,7,8,11],'pentatonic minor':[0,3,5,7,10],'pentatonic major':[0,2,4,7,9],'hirajoshi':[0,2,3,7,8],'whole tone':[0,2,4,6,8,10],'chromatic':[0,1,2,3,4,5,6,7,8,9,10,11]};
-  const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-  const st={x:0,y:0,dx:1,dy:1,px:0,py:0,xHi:false,yHi:false,gate:0,cell:0,fired:0,lastCell:-1};
-  let V=null;
+  const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], DRUMS=['Kick','Snare','Hat','Open hat'];
   const key=()=>{ const p=S.raw('synth.p')||{}; return {root:+(p.key??9), sc:SC[p.scale]||SC.minor, oct:+(p.octave||0)}; };
-  function midiOf(n){ const k=key(), d=n+(+S.get('seq.trans')||0), L=k.sc.length, o=Math.floor(d/L); return 48+k.root+12*(k.oct+(+S.get('seq.oct')||0))+12*o+k.sc[((d%L)+L)%L]; }
-  const noteName=n=>{ const m=midiOf(n); return NAMES[m%12]+(Math.floor(m/12)-1); };
-  function voice(){ const A=EM.audio; if (!A.ctx) return null; if (V) return V; const c=A.ctx;
-    V={o:c.createOscillator(), f:c.createBiquadFilter(), g:c.createGain()}; V.o.type=S.get('seq.wave'); V.f.type='lowpass'; V.g.gain.value=0;
-    V.o.connect(V.f); V.f.connect(V.g); V.strip=A.strip('cart',{label:'Sequencer'}); V.g.connect(V.strip.input); V.o.start(); if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); return V; }
-  function play(step){ const A=EM.audio; if (!A.ctx||A.ctx.state!=='running'||(EM.offline&&EM.offline.on)) return; const v=voice(); if (!v) return; const c=A.ctx, t=c.currentTime+.005;
-    if (v.o.type!==S.get('seq.wave')) v.o.type=S.get('seq.wave');
-    const f=440*Math.pow(2,(midiOf(step.n)-69)/12), gl=+S.get('seq.glide'); if (gl>.01) v.o.frequency.setTargetAtTime(f,t,gl*.25); else v.o.frequency.setValueAtTime(f,t);
-    const cut=Math.max(0,Math.min(1,+S.get('seq.cut')+(+S.get('seq.modcut'))*(step.m-.5))), fc=60*Math.pow(200,cut), dec=.05+Math.pow(+S.get('seq.dec'),2)*2.5, lv=+S.get('seq.level')*.35;
-    v.f.Q.setValueAtTime(.7+(+S.get('seq.res'))*18,t); v.f.frequency.cancelScheduledValues(t); v.f.frequency.setValueAtTime(Math.min(16000,fc*3),t); v.f.frequency.setTargetAtTime(fc,t+.005,dec*.35);
-    v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(v.g.gain.value,t); v.g.gain.linearRampToValueAtTime(lv,t+.004); v.g.gain.setTargetAtTime(0,t+.01,dec*.4); }
-  const adv=(p,d,dir,rnd)=>{ if (dir==='rnd') return [Math.floor(rnd()*4),d]; if (dir==='back') return [(p+3)%4,d]; if (dir==='pp'){ let n=p+d; if (n>3||n<0){ d=-d; n=p+d; } return [n,d]; } return [(p+1)%4,d]; };
-  function clock(sel, ph, hiKey, dt, A){ if (!sel||sel==='off'||sel==='wrap') return false; const div=parseFloat(sel);
-    if (isFinite(div)){ st[ph]+=dt/Math.max(.03,(EM.clock?EM.clock.beatMs():500)/1000*div); if (st[ph]>=1){ st[ph]-=Math.floor(st[ph]); return true; } return false; }
-    const v=+A[sel]||0; if (!st[hiKey] && v>.55){ st[hiKey]=true; return true; } if (st[hiKey] && v<.35) st[hiKey]=false; return false; }
-  function step(now, dt){
-    const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (!A) return;
-    st.gate*=Math.exp(-dt/.09);
-    if (S.get('seq.on')){ const rnd=EM.rnd||Math.random, mode=S.get('seq.mode'); let fire=false;
-      if (mode==='address'){ if (clock(S.get('seq.xclk'),'px','xHi',dt,A)){ st.x=Math.min(3,Math.floor((+A[S.get('seq.xsrc')]||0)*4)); st.y=Math.min(3,Math.floor((+A[S.get('seq.ysrc')]||0)*4)); fire=true; } }
-      else { const xt=clock(S.get('seq.xclk'),'px','xHi',dt,A);
-        if (xt){ const ox=st.x, odx=st.dx, xd=S.get('seq.xdir'); [st.x,st.dx]=adv(st.x,st.dx,xd,rnd); fire=true; st.xc=(st.xc||0)+1;
-          if (mode==='raster'){ const wrapped=xd==='back'?st.x>ox:xd==='fwd'?st.x<ox:xd==='pp'?st.dx!==odx:st.xc%4===0; if (wrapped) [st.y,st.dy]=adv(st.y,st.dy,S.get('seq.ydir'),rnd); } }
-        if (mode==='xy' && clock(S.get('seq.yclk'),'py','yHi',dt,A)){ [st.y,st.dy]=adv(st.y,st.dy,S.get('seq.ydir'),rnd); fire=true; } }
-      if (fire){ st.cell=st.y*4+st.x; st.fired++; const s=(S.get('seq.steps')||START)[st.cell]||START[0];
-        if (s.g && rnd()<+S.get('seq.prob')){ st.gate=1; play(s); }
-        A.qNote=Math.max(0,Math.min(1,(s.n+7)/21)); A.qMod=+s.m||0; } }
-    A.qGate=st.gate; A.qX=st.x/3; A.qY=st.y/3; if (A.qNote==null){ A.qNote=0; A.qMod=0; }
-  }
-  EM.loop.add('cart', step, {phase:13});
-  S.on('seq.on', v=>{ if (v) EM.audio.init().then(()=>voice()); });
 
-  /* 🎲: a new pattern, motion and sound, and switches it on */
-  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
-  function randomize(){
-    let n=Math.floor(Math.random()*5); const steps=Array.from({length:16},(_,i)=>{ n+=pick([-2,-1,0,1,1,2,3,-3,5]); if (n>11) n-=7; if (n<-3) n+=7; return {n, g:Math.random()<.72, m:R(0,1)}; });
-    steps[0].g=true; S.set('seq.steps',steps);
-    const mode=pick(['raster','raster','xy','address']); S.set('seq.mode',mode);
-    S.set('seq.xclk',pick(['0.25','0.5','0.5','1','0.5'])); S.set('seq.yclk',pick(['1','2','4','0.5','onset','sKick','m2']));
-    S.set('seq.xdir',pick(['fwd','fwd','pp','back','rnd'])); S.set('seq.ydir',pick(['fwd','pp','rnd','back']));
-    S.set('seq.xsrc',pick(['cx','mx','m1','m3','bright','bass'])); S.set('seq.ysrc',pick(['cy','my','m2','m4','hue','high']));
-    S.set('seq.wave',pick(['sawtooth','square','triangle','sine'])); S.set('seq.oct',pick([-1,0,0,1])); S.set('seq.cut',R(.25,.75)); S.set('seq.res',R(0,.7));
-    S.set('seq.modcut',R(-.6,.8)); S.set('seq.dec',R(.1,.6)); S.set('seq.glide',Math.random()<.6?0:R(.1,.6)); S.set('seq.prob',Math.random()<.6?1:R(.6,1)); S.set('seq.level',R(.45,.75)); S.set('seq.trans',0);
-    S.set('seq.on',true);
+  function make(i){
+    const g=p=>S.get(P(i,p));
+    const st={x:0,y:0,dx:1,dy:1,px:0,py:0,xHi:false,yHi:false,gate:0,cell:0,fired:0,xc:0,note:0,mod:0}; let V=null;
+    const midiOf=n=>{ const k=key(), d=n+(+g('trans')||0), L=k.sc.length, o=Math.floor(d/L); return 48+k.root+12*(k.oct+(+g('oct')||0))+12*o+k.sc[((d%L)+L)%L]; };
+    const noteName=n=>{ const m=midiOf(n); return NAMES[m%12]+(Math.floor(m/12)-1); };
+    const padLabel=s=>{ const tg=g('target'); if (tg==='drums') return ''; if (tg==='pad'){ const k=key(), d=s.n+(+g('trans')||0), L=k.sc.length; return ['i','ii','iii','iv','v','vi','vii'][((d%L)+L)%L]||String(d); } return noteName(s.n); };
+    function voice(){ const A=EM.audio; if (!A.ctx) return null; if (V) return V; const c=A.ctx;
+      V={o:c.createOscillator(), f:c.createBiquadFilter(), g:c.createGain()}; V.o.type=g('wave'); V.f.type='lowpass'; V.g.gain.value=0;
+      V.o.connect(V.f); V.f.connect(V.g); V.strip=A.strip('cart'+i,{label:'Sequencer '+i}); V.g.connect(V.strip.input); V.o.start(); if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); return V; }
+    function play(s){ const A=EM.audio; if (!A.ctx||A.ctx.state!=='running'||(EM.offline&&EM.offline.on)) return;
+      const tg=g('target'), X=EM.AS&&EM.AS.seq, dk=+g('dec'), lv=Math.min(1,+g('level')*1.3), tone=Math.max(0,Math.min(1,+g('cut')+(+g('modcut'))*(s.m-.5)));
+      if (tg==='lead'&&X){ X.lead(midiOf(s.n), .35+.65*lv, .08+dk*dk*1.6, tone); return; }
+      if (tg==='pad'&&X){ X.pad(s.n+(+g('trans')||0)); return; }
+      if (tg==='drums'&&X){ const d=s.d??0, v=(.45+.55*lv)*(.55+.45*(+s.m||0)); for (let k=0;k<4;k++) if (d&(1<<k)) X.drum(k, k===2?v*.8:v); return; }
+      const v=voice(); if (!v) return; const c=A.ctx, t=c.currentTime+.005;
+      if (v.o.type!==g('wave')) v.o.type=g('wave');
+      const f=440*Math.pow(2,(midiOf(s.n)-69)/12), gl=+g('glide'); if (gl>.01) v.o.frequency.setTargetAtTime(f,t,gl*.25); else v.o.frequency.setValueAtTime(f,t);
+      const fc=60*Math.pow(200,tone), dec=.05+dk*dk*2.5, amp=+g('level')*.35;
+      v.f.Q.setValueAtTime(.7+(+g('res'))*18,t); v.f.frequency.cancelScheduledValues(t); v.f.frequency.setValueAtTime(Math.min(16000,fc*3),t); v.f.frequency.setTargetAtTime(fc,t+.005,dec*.35);
+      v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(v.g.gain.value,t); v.g.gain.linearRampToValueAtTime(amp,t+.004); v.g.gain.setTargetAtTime(0,t+.01,dec*.4); }
+    const adv=(p,d,dir,rnd)=>{ if (dir==='rnd') return [Math.floor(rnd()*4),d]; if (dir==='back') return [(p+3)%4,d]; if (dir==='pp'){ let n=p+d; if (n>3||n<0){ d=-d; n=p+d; } return [n,d]; } return [(p+1)%4,d]; };
+    function clock(sel, ph, hiKey, dt, A){ if (!sel||sel==='off') return false; const div=parseFloat(sel);
+      if (isFinite(div)){ st[ph]+=dt/Math.max(.03,(EM.clock?EM.clock.beatMs():500)/1000*div); if (st[ph]>=1){ st[ph]-=Math.floor(st[ph]); return true; } return false; }
+      const v=+A[sel]||0; if (!st[hiKey] && v>.55){ st[hiKey]=true; return true; } if (st[hiKey] && v<.35) st[hiKey]=false; return false; }
+    function step(dt, A){
+      st.gate*=Math.exp(-dt/.09);
+      if (g('on')&&g('show')){ const rnd=EM.rnd||Math.random, mode=g('mode'); let fire=false;
+        if (mode==='address'){ if (clock(g('xclk'),'px','xHi',dt,A)){ st.x=Math.min(3,Math.floor((+A[g('xsrc')]||0)*4)); st.y=Math.min(3,Math.floor((+A[g('ysrc')]||0)*4)); fire=true; } }
+        else { if (clock(g('xclk'),'px','xHi',dt,A)){ const ox=st.x, odx=st.dx, xd=g('xdir'); [st.x,st.dx]=adv(st.x,st.dx,xd,rnd); fire=true; st.xc++;
+            if (mode==='raster'){ const wrapped=xd==='back'?st.x>ox:xd==='fwd'?st.x<ox:xd==='pp'?st.dx!==odx:st.xc%4===0; if (wrapped) [st.y,st.dy]=adv(st.y,st.dy,g('ydir'),rnd); } }
+          if (mode==='xy' && clock(g('yclk'),'py','yHi',dt,A)){ [st.y,st.dy]=adv(st.y,st.dy,g('ydir'),rnd); fire=true; } }
+        if (fire){ st.cell=st.y*4+st.x; st.fired++; const s=(g('steps')||START)[st.cell]||START[0];
+          const on=g('target')==='drums'?!!(s.d??0):s.g;
+          if (on && rnd()<+g('prob')){ st.gate=1; play(s); }
+          st.note=Math.max(0,Math.min(1,(s.n+7)/21)); st.mod=+s.m||0; } }
+      A['q'+i+'Note']=st.note; A['q'+i+'Gate']=st.gate; A['q'+i+'Mod']=st.mod;
+      if (i===1){ A.qNote=st.note; A.qGate=st.gate; A.qMod=st.mod; A.qX=st.x/3; A.qY=st.y/3; }
+    }
+    S.on(P(i,'on'), v=>{ if (v && g('target')==='own') EM.audio.init().then(()=>voice()); });
+    /* 🎲: a new pattern, path and sound, and switches it on */
+    const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2), set=(p,v)=>S.set(P(i,p),v);
+    function randomize(){
+      let n=Math.floor(Math.random()*5); const steps=Array.from({length:16},()=>{ n+=pick([-2,-1,0,1,1,2,3,-3,5]); if (n>11) n-=7; if (n<-3) n+=7; return {n, g:Math.random()<.72, m:R(0,1)}; });
+      steps[0].g=true;
+      const hatEvery=pick([1,2,2,4]), busy=Math.random();   // a drum groove: kick on the one, backbeat snare, hats, an open hat or two
+      steps.forEach((s,k)=>{ let d=0; if (k===0||(k%4===0&&Math.random()<.25+busy*.3)||Math.random()<busy*.18) d|=1; if ((k===4||k===12)&&Math.random()<.9) d|=2; else if (Math.random()<busy*.12) d|=2;
+        if (k%hatEvery===0&&Math.random()<.9) d|=4; if (k%4===2&&Math.random()<.18) d=(d&~4)|8; s.d=d; if (d&2&&(k===4||k===12)) s.m=R(.7,1); });
+      set('steps',steps); set('mode',pick(['raster','raster','xy','address']));
+      set('xclk',pick(['0.25','0.5','0.5','1','0.5'])); set('yclk',pick(['1','2','4','0.5','onset','sKick','m2']));
+      set('xdir',pick(['fwd','fwd','pp','back','rnd'])); set('ydir',pick(['fwd','pp','rnd','back']));
+      set('xsrc',pick(['cx','mx','m1','m3','bright','bass'])); set('ysrc',pick(['cy','my','m2','m4','hue','high']));
+      set('wave',pick(['sawtooth','square','triangle','sine'])); set('oct',pick([-1,0,0,1])); set('cut',R(.25,.75)); set('res',R(0,.7));
+      set('modcut',R(-.6,.8)); set('dec',R(.1,.6)); set('glide',Math.random()<.6?0:R(.1,.6)); set('prob',Math.random()<.6?1:R(.6,1)); set('level',R(.45,.75)); set('trans',0);
+      if (g('target')==='own'&&Math.random()<.4) set('target',pick(['drums','drums','lead','pad']));
+      if (g('target')==='drums'){ set('xclk',pick(['0.25','0.25','0.5'])); if (g('mode')==='address'&&Math.random()<.6) set('mode','raster'); }
+      set('show',true); set('on',true);
+    }
+    return { i, st, step, randomize, midiOf, noteName, padLabel, P:p=>P(i,p) };
   }
-  return { step, randomize, midiOf, noteName, st, DIVS, clockOpts, START };
+  const seqs=Array.from({length:N},(_,k)=>make(k+1));
+  // hand the audio synth's voices to the sequencers that play them (any number of sequencers, one voice each)
+  let taken='';
+  function takeOver(){ if (!EM.AS||!EM.AS.seq) return; const w={lead:false,pad:false,drums:false};
+    for (const q of seqs){ if (S.get(P(q.i,'on'))&&S.get(P(q.i,'show'))){ const t=S.get(P(q.i,'target')); if (t in w) w[t]=true; } }
+    const k=JSON.stringify(w); if (k!==taken){ taken=k; EM.AS.seq.take(w); } }
+  function step(now, dt){ takeOver(); const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (!A) return; for (const q of seqs) q.step(dt, A); }
+  EM.loop.add('cart', step, {phase:13});
+  function add(){ const q=seqs.find(q=>!S.get(P(q.i,'show'))); if (q){ S.set(P(q.i,'show'),true); return q.i; } return 0; }
+  function remove(i){ S.set(P(i,'on'),false); S.set(P(i,'show'),false); }
+  /* Shift+R: sequencers that are on get new patterns; now and then one joins in */
+  function randomizeAll(){ let any=false; for (const q of seqs){ if (S.get(P(q.i,'show'))&&S.get(P(q.i,'on'))){ q.randomize(); any=true; } } if (!any&&Math.random()<.35) seqs[0].randomize(); }
+  return { N, seqs, add, remove, randomizeAll, GROOVE, DRUMS, DIVS, TARGETS, clockOpts, START, P };
 })();
 
 /* ---- ui/visuals.js ---- */
@@ -6659,33 +6717,53 @@ EM.uiGran = (function(){
 })();
 
 /* ---- ui/cart.js ---- */
-/* Electric Mountain next · ui/cart.js — the Cartesian sequencer panel (Sound tab, after Granular).
-   4×4 pads: tap toggles the gate; drag up/down changes the note (or the mod row, with "Drag changes"). The playing step lights. */
+/* Electric Mountain next · ui/cart.js — the Cartesian sequencers panel (Sound tab, after Granular). Up to four cards.
+   Pads: tap toggles the gate, drag up/down changes the note (or the mod row). When a sequencer plays the synth's drums,
+   each pad shows kick / snare / hat / open-hat buttons and dragging sets the accent. The playing step lights. */
 EM.uiCart = (function(){
-  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.cart;
-  let dragWhat='n';
-  function build(after){
-    const pads=[...Array(16)].map((_,i)=>{ const nm=h('b',{}), bar=h('i',{}); const b=h('div',{class:'cpad',role:'button',tabindex:0,'data-step':i,'aria-label':'Step '+(i+1)}, nm, bar); b.nm=nm; b.bar=bar; return b; });
-    const paint=()=>{ const st=S.get('seq.steps')||C.START; pads.forEach((b,i)=>{ const s=st[i]||C.START[i]; b.classList.toggle('g',!!s.g); b.nm.textContent=C.noteName(s.n); b.bar.style.width=Math.round(s.m*100)+'%'; }); };
-    pads.forEach((b,i)=>{ let y0=0, moved=false, v0=0;
-      b.addEventListener('pointerdown',e=>{ y0=e.clientY; moved=false; const s=(S.raw('seq.steps')||C.START)[i]; v0=dragWhat==='n'?s.n:s.m; b.setPointerCapture(e.pointerId); e.preventDefault(); });
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.cart, LANE=['K','S','H','O'];
+  function card(q){
+    const P=q.P, i=q.i; let dragWhat='n';
+    const steps=()=>(S.raw(P('steps'))||C.START).map(x=>({...x})), drums=()=>S.get(P('target'))==='drums';
+    const pads=[...Array(16)].map((_,k)=>{ const nm=h('b',{}), bar=h('i',{});
+      const lanes=LANE.map((t,l)=>{ const e=h('span',{class:'lane','data-lane':l,title:C.DRUMS[l]},t);
+        e.addEventListener('pointerdown',ev=>{ ev.stopPropagation(); ev.preventDefault(); const L=steps(); L[k].d=((L[k].d??0)^(1<<l)); S.set(P('steps'),L); }); return e; });
+      const b=h('div',{class:'cpad',role:'button',tabindex:0,'data-step':k,'aria-label':'Step '+(k+1)}, nm, h('div',{class:'lanes'},lanes), bar); b.nm=nm; b.bar=bar; b.lanes=lanes;
+      let y0=0, moved=false, v0=0; const noteDrag=()=>dragWhat==='n'&&!drums();
+      b.addEventListener('pointerdown',e=>{ y0=e.clientY; moved=false; const s=steps()[k]; v0=noteDrag()?s.n:s.m; b.setPointerCapture(e.pointerId); e.preventDefault(); });
       b.addEventListener('pointermove',e=>{ if (!e.buttons) return; const dy=y0-e.clientY; if (Math.abs(dy)>5) moved=true; if (!moved) return;
-        const L=(S.raw('seq.steps')||C.START).map(x=>({...x})); if (dragWhat==='n') L[i].n=Math.max(-7,Math.min(14,Math.round(v0+dy/14))); else L[i].m=+Math.max(0,Math.min(1,v0+dy/120)).toFixed(2); S.set('seq.steps',L); });
-      b.addEventListener('pointerup',()=>{ if (moved) return; const L=(S.raw('seq.steps')||C.START).map(x=>({...x})); L[i].g=!L[i].g; S.set('seq.steps',L); });
-      b.addEventListener('keydown',e=>{ if (e.key===' '||e.key==='Enter'){ e.preventDefault(); const L=(S.raw('seq.steps')||C.START).map(x=>({...x})); L[i].g=!L[i].g; S.set('seq.steps',L); } }); });
-    S.on('seq.steps',paint); S.on('synth.p',paint); S.on('seq.oct',paint); S.on('seq.trans',paint);
-    const drag=h('select',{'aria-label':'Drag changes','data-learn':'cart-drag'}, h('option',{value:'n'},'Note'), h('option',{value:'m'},'Mod row')); drag.onchange=()=>{ dragWhat=drag.value; };
-    const xy=[select('seq.yclk',{options:()=>C.clockOpts()}), select('seq.ydir')], adr=[select('seq.xsrc',{options:()=>EM.mod.options({})}), select('seq.ysrc',{options:()=>EM.mod.options({})})], noAdr=[select('seq.xdir')];
-    const root=section('Cartesian sequencer',{color:'grn',key:'cart',sub:`A 4×4 grid of notes in the synth's key. ${EM.track.isPhone?'Tap':'Click'} a pad to switch it on or off; drag up or down to change its note (or its mod row). Its note, gate and mod row can move anything else in the rig.`},
-      row(toggle('seq.on',{label:'On'}), button('🎲 Randomize',()=>C.randomize(),{learn:'random-cart',title:'A new pattern, motion and sound, and switches it on'}), h('label',{class:'ctl select'},h('span',{class:'lab'},'Drag changes'),drag)),
-      h('div',{class:'cgrid'},pads),
-      grid(select('seq.mode'), select('seq.xclk',{options:()=>C.clockOpts()}), ...noAdr, ...xy, ...adr, slider('seq.trans'), slider('seq.prob'),
-        select('seq.wave'), slider('seq.oct'), slider('seq.cut'), slider('seq.res'), slider('seq.modcut'), slider('seq.dec'), slider('seq.glide'), slider('seq.level')));
-    const sync=()=>{ const m=S.get('seq.mode'); xy.forEach(e=>e.hidden=m!=='xy'); adr.forEach(e=>e.hidden=m!=='address'); noAdr.forEach(e=>e.hidden=m==='address'); };
-    S.on('seq.mode',sync); sync(); paint();
+        const L=steps(); if (noteDrag()) L[k].n=Math.max(-7,Math.min(14,Math.round(v0+dy/14))); else L[k].m=+Math.max(0,Math.min(1,v0+dy/120)).toFixed(2); S.set(P('steps'),L); });
+      b.addEventListener('pointerup',()=>{ if (moved||drums()) return; const L=steps(); L[k].g=!L[k].g; S.set(P('steps'),L); });
+      b.addEventListener('keydown',e=>{ if ((e.key===' '||e.key==='Enter')&&!drums()){ e.preventDefault(); const L=steps(); L[k].g=!L[k].g; S.set(P('steps'),L); } });
+      return b; });
+    const grid4=h('div',{class:'cgrid'},pads);
+    const paint=()=>{ const dr=drums(), st=S.get(P('steps'))||C.START; grid4.classList.toggle('drums',dr);
+      pads.forEach((b,k)=>{ const s=st[k]||C.START[k], d=s.d??0; b.classList.toggle('g',dr?!!d:!!s.g); b.nm.textContent=q.padLabel(s); b.bar.style.width=Math.round(s.m*100)+'%'; b.lanes.forEach((e,l)=>e.classList.toggle('on',!!(d&(1<<l)))); }); };
+    for (const p of ['steps','target','oct','trans']) S.on(P(p),paint); S.on('synth.p',paint);
+    const drag=h('select',{'aria-label':'Drag changes'}, h('option',{value:'n'},'Note'), h('option',{value:'m'},'Mod row / accent')); drag.onchange=()=>{ dragWhat=drag.value; };
+    const xy=[select(P('yclk'),{options:C.clockOpts}), select(P('ydir'))], adr=[select(P('xsrc'),{options:()=>EM.mod.options({})}), select(P('ysrc'),{options:()=>EM.mod.options({})})], noAdr=[select(P('xdir'))];
+    const voice=[select(P('wave')), slider(P('oct')), slider(P('cut')), slider(P('res')), slider(P('modcut')), slider(P('glide'))];
+    const el=h('div',{class:'ccard','data-seq':i},
+      h('div',{class:'slothead'}, h('b',{},'Sequencer '+i), i>1?button('Remove',()=>C.remove(i),{class:'small',title:'Switch off and hide this sequencer'}):null),
+      row(toggle(P('on'),{label:'On'}), select(P('target')), button('🎲 Randomize',()=>q.randomize(),{learn:'random-cart-'+i,title:'A new pattern, path and sound, and switches it on'}),
+        h('label',{class:'ctl select'},h('span',{class:'lab'},'Drag changes'),drag)),
+      grid4,
+      grid(select(P('mode')), select(P('xclk'),{options:C.clockOpts}), ...noAdr, ...xy, ...adr, slider(P('trans')), slider(P('prob')), ...voice, slider(P('dec')), slider(P('level'))));
+    const sync=()=>{ const m=S.get(P('mode')), t=S.get(P('target')); el.hidden=!S.get(P('show')); xy.forEach(e=>e.hidden=m!=='xy'); adr.forEach(e=>e.hidden=m!=='address'); noAdr.forEach(e=>e.hidden=m==='address');
+      voice.forEach(e=>e.hidden=t==='drums'||t==='pad'); };
+    for (const p of ['mode','target','show']) S.on(P(p),sync); sync(); paint();
     let lastCell=-1, lastFired=-1;
-    EM.loop.add('ui-cart',()=>{ if (!root.isConnected||root.closest('[hidden]')) return; const st=C.st; if (st.cell!==lastCell||st.fired!==lastFired){ pads[lastCell]&&pads[lastCell].classList.remove('now'); pads[st.cell].classList.add('now'); lastCell=st.cell; lastFired=st.fired; }
-      pads[st.cell].style.setProperty('--glow',st.gate.toFixed(2)); },{phase:90,every:2});
+    const tick=()=>{ if (el.hidden) return; const st=q.st; if (st.cell!==lastCell||st.fired!==lastFired){ pads[lastCell]&&pads[lastCell].classList.remove('now'); pads[st.cell].classList.add('now'); lastCell=st.cell; lastFired=st.fired; }
+      pads[st.cell].style.setProperty('--glow',st.gate.toFixed(2)); };
+    return {el, tick};
+  }
+  function build(after){
+    const cards=C.seqs.map(card);
+    const addB=button('+ Add a sequencer',()=>{ const i=C.add(); if (!i) EM.ui.toast('All four sequencers are in use.'); },{id:'cartAdd',title:'Up to four, each with its own pattern, sound and outputs'});
+    const syncAdd=()=>{ addB.hidden=C.seqs.every(q=>S.get(q.P('show'))); }; C.seqs.forEach(q=>S.on(q.P('show'),syncAdd)); syncAdd();
+    const root=section('Cartesian sequencers',{color:'grn',key:'cart',sub:`4×4 grids of notes in the synth's key, up to four at once. ${EM.track.isPhone?'Tap':'Click'} a pad to switch it on or off; drag up or down to change its note. Plays can hand it the synth's drums (each pad gets kick, snare, hat and open hat), score lead or pad chords. Their notes, gates and mod rows can move anything else in the rig.`},
+      ...cards.map(c=>c.el), row(addB));
+    EM.loop.add('ui-cart',()=>{ if (!root.isConnected||root.closest('[hidden]')) return; for (const c of cards) c.tick(); },{phase:90,every:2});
     after.after(root); return root;
   }
   return { build };
@@ -6921,13 +6999,13 @@ EM.tour = (function(){
       {el:'[data-path="vis.key#luma"]',t:'Luma key',b:`<p>Lets only the bright or the dark parts through. With the shape set to <em>No shape</em> it is a plain keyer.</p>`},
       {el:'[data-path="vis.key#at"]',t:'Where',b:`<p><em>Before feedback</em> feeds the shape into video feedback and echo so it smears and tunnels; <em>On top</em> keeps it crisp over everything.</p>`},
       {el:'[data-learn="random-key"]',t:'Randomize',b:`<p>A new shape, fill and colours, often with size or rotation linked to the beat or a modulator. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too. Assign mod moves any slider here.</p>`}]},
-    cart:{name:'Cartesian sequencer',sub:'A 4×4 grid that walks, bounces or follows signals',steps:[
-      {el:'[data-sec="cart"]',t:'Cartesian sequencer',b:`<p>Sixteen steps on a 4×4 grid, each a note in the synth's key, a gate and a mod value. It plays its own voice on its own console channel.</p>`},
-      {el:'.cgrid',t:'The pads',b:`<p>${phone?'Tap':'Click'} a pad to switch it on or off. Drag up or down to change its note; set <em>Drag changes</em> to <em>Mod row</em> to draw the mod values instead. The playing step glows.</p>`},
-      {el:'[data-path="seq.mode"]',t:'Mode',b:`<p><em>Raster</em> reads row by row. <em>X / Y</em> gives each axis its own clock and direction, so the path wanders. <em>Addressed</em> lets two signals pick the cell: light position, motion, two modulators.</p>`},
-      {el:'[data-path="seq.xclk"]',t:'Clocks',b:`<p>A beat division, or any signal: hits, synth drums, modulators, even the sequencer's own gate.</p>`},
-      {el:'[data-path="seq.cut"]',t:'The voice',b:`<p>Wave, octave, filter, resonance, decay and glide. <em>Mod row → filter</em> lets each step open or close the filter.</p>`},
-      {el:'[data-learn="random-cart"]',t:'Randomize',b:`<p>A new pattern, path and sound, and switches it on. <em>Shift+R</em> can bring it in too. Its note, gate and mod row show up as <em>Sequencer</em> sources everywhere: visual mappings, Assign mod, console automation.</p>`}]},
+    cart:{name:'Cartesian sequencers',sub:'4×4 grids that walk, bounce or follow signals, up to four',steps:[
+      {el:'[data-sec="cart"]',t:'Cartesian sequencers',b:`<p>Sixteen steps on a 4×4 grid, each a note in the synth's key, a gate, a mod value and a drum set. Up to four run at once: <em>+ Add a sequencer</em>.</p>`},
+      {el:'[data-seq="1"] .cgrid',t:'The pads',b:`<p>${phone?'Tap':'Click'} a pad to switch it on or off. Drag up or down to change its note; set <em>Drag changes</em> to <em>Mod row</em> to draw the mod values instead. The playing step glows.</p>`},
+      {el:'[data-path="seq.s1.target"]',t:'Plays',b:`<p>Its own voice, or one of the synth's: <em>drums</em> (each pad gets kick, snare, hat and open-hat buttons, dragging sets the accent), <em>score lead</em> or <em>pad chords</em>. A voice the sequencer plays stops following the picture.</p>`},
+      {el:'[data-path="seq.s1.mode"]',t:'Mode',b:`<p><em>Raster</em> reads row by row, like a 16-step drum machine. <em>X / Y</em> gives each axis its own clock and direction, so the path wanders. <em>Addressed</em> lets two signals pick the cell.</p>`},
+      {el:'[data-path="seq.s1.xclk"]',t:'Clocks',b:`<p>A beat division, or any signal: hits, synth drums, modulators, or another sequencer's gate.</p>`},
+      {el:'[data-learn="random-cart-1"]',t:'Randomize',b:`<p>A new pattern, groove, path and sound, and switches it on. <em>Shift+R</em> can bring one in too. Each sequencer's note, gate and mod row show up as sources everywhere.</p>`}]},
     fstore:{name:'Frame store',sub:'Freeze stills and transition to them',steps:[
       {el:'[data-sec="fstore"]',t:'Frame store',b:`<p>Eight stills grabbed from the picture, and a fader that moves from the live picture to a still through a transition.</p>`},
       {el:'.fspads',t:'The pads',b:`<p>${phone?'Tap':'Click'} an empty pad to grab what's on screen; ${phone?'tap':'click'} a full one to pick it. <em>Grab</em> refills the chosen pad.</p>`},
