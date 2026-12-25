@@ -217,6 +217,8 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .granreel{display:block;width:100%;height:96px;margin:8px 0 2px;border-radius:3px;background:#0b0b0a;box-shadow:inset 0 1px 4px #000,0 0 0 1px #ffffff14;touch-action:none;cursor:crosshair}
 .granmsg{min-height:1.2em;margin:2px 0 6px}
 @media (pointer:coarse){.granreel{height:120px}}
+
+.keysw{display:inline-block;width:22px;height:22px;border-radius:50%;margin:0 6px;vertical-align:middle;border:1px solid #000}
 </style></head>
 <body>
 <script>
@@ -1100,6 +1102,7 @@ EM.pipeline = (function(){
       fb:val.fb, glitch:val.glitch, flash:val.flash, post:val.post, inv:Math.min(1,val.invert), blendMode:{i:parseInt(S.get('vis.blend'))}},
       {tA:I.main.tex, tP:I.prev.tex, tB:I.ovl.tex, tF:fb[fbi].tex});
     fbi=1-fbi; let out=fb[fbi].tex;
+    if (EM.keyer) out=EM.keyer.apply(out, I, now, 'pre');   // shape & key before feedback: the feedback swirls it
     const dt=Math.max(0,Math.min(.1,(now-lastDraw)/1000)); lastDraw=now; const f60=dt*60;
     if (fx.vfb.on){ const v=fx.vfb;
       G.draw(P.vfb, vf[1-vfi], {res:[W,H], amt:Math.min(1,val.vfb), mode:{i:parseInt(v.mode)}, zoom:Math.pow(v.zoom,f60), rot:(v.rot-.5)*.12*f60,
@@ -1129,11 +1132,97 @@ EM.pipeline = (function(){
         U.shake=[(nx*.012+Math.cos(ang)*j*.02)*sk,(ny*.012+Math.sin(ang)*j*.02)*sk,(Math.sin(t*.8)*.012+(A.rand-.5)*j*.03)*sk,.06*sk]; } else U.shake=[0,0,0,0];
       G.draw(P.look, lk[1-li], U, {tIn:out, tPrev:lk[li].tex, tDirt:dirt, tRing:{arr:ring}}); li=1-li; out=lk[li].tex;
     } else lookFresh=true;
+    if (EM.keyer) out=EM.keyer.apply(out, I, now, 'post');  // shape & key on top
     return {tex:out, gain};
   }
   return { init, resize, compute, render, val, RING,
     cutHappened(now){ lastCutAt=now; }, get size(){ return [W,H]; },
     blit(out, T){ G.draw(P.blit, T||null, {gain:out.gain??1}, {t:out.tex}); } };
+})();
+
+/* ---- video/key.js ---- */
+/* Electric Mountain next · video/key.js — Shape & key layer (in the spirit of LZX shape generators and keyers).
+   A shape (circle, box, diamond, polygon, star, ring, stripes, checker, wedges) with size, position, rotation, stretch,
+   softness, outline and tiling makes a mask, optionally combined with a luma key. Inside the mask the picture is
+   replaced or blended with a fill: the overlay source, a colour, the inverted picture, swapped colours, the mirrored
+   picture or black. An edge glow traces the outline. Runs before video feedback (so the feedback swirls it) or on top.
+   State: vis.key = {...} (one object, so Assign mod can move every number via 'vis.key#k'). */
+EM.keyer = (function(){
+  const S=EM.state, G=EM.gl;
+  const DEF={on:false, at:'pre', shape:'0', size:.3, x:.5, y:.5, rot:0, stretch:.5, soft:.03, border:0, n:5, rep:1, fill:'0', luma:'0', thr:.5, lsoft:.15,
+    amt:1, inv:false, blend:'0', hue:.05, hue2:.55, edge:0};
+  S.define('vis.key', DEF, {label:'Shape & key'});
+  const SHAPES={0:'Circle',1:'Box',2:'Diamond',3:'Polygon',4:'Star',5:'Ring',6:'Stripes',7:'Checker',8:'Wedges',9:'No shape (key only)'};
+  const FILLS={0:'Overlay source',1:'Colour',2:'Inverted picture',3:'Swapped colours',4:'Mirrored picture',5:'Black (cut out)'};
+  const LUMA={0:'Off',1:'Bright parts',2:'Dark parts'};
+  const BLENDS={0:'Replace',1:'Add',2:'Difference',3:'Multiply'};
+  const FS=`#version 300 es
+precision highp float; in vec2 vUv; out vec4 o;
+uniform sampler2D tIn, tB; uniform vec2 res; uniform float bAsp;
+uniform int shape, fill, luma, blendM; uniform float size, sx, sy, rot, stretch, soft, border, n, rep, thr, lsoft, amt, inv, edge; uniform vec3 c1, c2;
+const float PI=3.14159265;
+vec2 cover(vec2 p,float a){ float sa=res.x/res.y; vec2 uv = a>sa ? vec2(p.x/a, p.y) : vec2(p.x/sa, p.y*a/sa); return vec2(uv.x+.5, .5-uv.y); }
+float sd(vec2 p){
+  float s=max(size,.001);
+  if (shape==0) return length(p)-s;
+  if (shape==1){ vec2 d=abs(p)-vec2(s); return length(max(d,0.))+min(max(d.x,d.y),0.); }
+  if (shape==2) return (abs(p.x)+abs(p.y)-s)*.7071;
+  if (shape==3){ float k=max(3.,floor(n)), a=atan(p.x,p.y)+PI, r=2.*PI/k; return cos(floor(.5+a/r)*r-a)*length(p)-s*.85; }
+  if (shape==4){ float k=max(3.,floor(n)), a=atan(p.y,p.x), m=abs(fract(a*k/(2.*PI))-.5)*2.; return length(p)-s*mix(.45,1.,pow(m,1.6)); }
+  if (shape==5) return abs(length(p)-s)-max(.008,s*.2);
+  if (shape==6){ float k=max(1.,n); return (abs(fract(p.y*k*.5)-.5)-s*.5)/(k*.5); }
+  if (shape==7){ float k=max(1.,n); vec2 q=fract(p*k*.5)-.5; return (-sign(q.x*q.y)*min(abs(q.x),abs(q.y)))/(k*.5)-(s-.3)*.15; }
+  if (shape==8){ float k=max(2.,floor(n)), a=atan(p.y,p.x); return (abs(fract(a*k/(2.*PI))-.5)-.5*clamp(s*1.6,.05,.95))*length(p)*2.*PI/k; }
+  return -1.;
+}
+vec3 hueRot(vec3 c,float a){ const vec3 k=vec3(.57735); float ca=cos(a); return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca); }
+void main(){
+  float sa=res.x/res.y; vec2 p0=(vUv-.5)*vec2(sa,1.);
+  vec3 base=texture(tIn,vUv).rgb;
+  vec2 p=p0-vec2((sx-.5)*sa,(sy-.5));
+  float c=cos(rot*2.*PI), s_=sin(rot*2.*PI); p=mat2(c,-s_,s_,c)*p;
+  p.x*=pow(3.,(stretch-.5)*2.);
+  float r=max(1.,floor(rep)); if (r>1.) p=fract(p*r+.5)-.5;   // tiles: each cell holds the whole shape
+  float d=sd(p)/r;
+  float aa=max(soft,1.5/res.y);
+  float m = shape==9 ? 1. : (border>.001 ? 1.-smoothstep(border*.12-aa, border*.12+aa, abs(d)) : 1.-smoothstep(-aa, aa, d));
+  vec3 ov=texture(tB,cover(p0,bAsp)).rgb;
+  vec3 F = fill==0 ? ov : fill==1 ? c1 : fill==2 ? 1.-base : fill==3 ? base.gbr : fill==4 ? texture(tIn,vec2(1.-vUv.x,vUv.y)).rgb : vec3(0.);
+  if (luma>0){ float L=dot(fill==0?ov:base,vec3(.299,.587,.114)), k=smoothstep(thr-lsoft-.001,thr+lsoft+.001,L); m*= luma==1?k:1.-k; }
+  if (inv>.5) m=1.-m;
+  float w=clamp(m*amt,0.,1.);
+  vec3 col = blendM==1 ? base+F*w : blendM==2 ? mix(base,abs(base-F),w) : blendM==3 ? mix(base,base*F,w) : mix(base,F,w);
+  if (edge>.001 && shape!=9){ float e=exp(-abs(d)/(aa*3.+.004)); col+=c2*e*edge*1.5; }
+  o=vec4(col,1.);
+}`;
+  let P=null, T=[null,null], ti=0;
+  const hsv=(h,s=.85,v=1)=>{ const f=n=>{ const k=(n+h*6)%6; return v-v*s*Math.max(0,Math.min(k,4-k,1)); }; return [f(5),f(3),f(1)]; };
+  function apply(out, I, now, at){
+    const k=S.get('vis.key'); if (!k||!k.on||(k.at||'pre')!==at) return out;
+    if (!P) P=G.program('key',FS);
+    const [W,H]=EM.pipeline.size; T[0]=G.fit(T[0],W,H); T[1]=G.fit(T[1],W,H); ti=1-ti; const tgt=T[ti];
+    G.draw(P, tgt, {res:[W,H], bAsp:I.ovl.asp, shape:{i:+k.shape}, fill:{i:+k.fill}, luma:{i:+k.luma}, blendM:{i:+k.blend},
+      size:+k.size, sx:+k.x, sy:+k.y, rot:+k.rot, stretch:+k.stretch, soft:+k.soft*.2, border:+k.border, n:+k.n, rep:+k.rep, thr:+k.thr, lsoft:+k.lsoft*.5,
+      amt:+k.amt, inv:!!k.inv, edge:+k.edge, c1:hsv(+k.hue), c2:hsv(+k.hue2,.7)}, {tIn:out, tB:I.ovl.tex});
+    return tgt.tex;
+  }
+  /* 🎲 brings the layer into the chain with a new shape, fill and motion */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  function randomize(){
+    const shape=pick(['0','0','1','2','3','4','5','5','6','7','8']), stripes=shape==='6'||shape==='7';
+    S.set('vis.key', Object.assign({}, S.raw('vis.key'), {on:true, at:Math.random()<.6?'pre':'post', shape, size:stripes?R(.2,.6):R(.12,.45), x:Math.random()<.6?.5:R(.2,.8), y:Math.random()<.6?.5:R(.25,.75),
+      rot:R(0,1), stretch:Math.random()<.6?.5:R(.2,.8), soft:R(0,.4), border:Math.random()<.7?0:R(.05,.5), n:pick([3,4,5,6,7,8,12]), rep:Math.random()<.7?1:pick([2,3,4,6]),
+      fill:pick(['0','0','1','2','3','4','5']), luma:Math.random()<.7?'0':pick(['1','2']), thr:R(.3,.7), amt:R(.6,1), inv:Math.random()<.2, blend:pick(['0','0','1','2','3']),
+      hue:R(0,1), hue2:R(0,1), edge:Math.random()<.5?0:R(.2,1)}));
+    const L=Object.assign({}, S.raw('mod.links')); for (const x of Object.keys(L)) if (x.startsWith('vis.key#')) delete L[x];
+    const src=()=>pick(['beat','bass','level','onset','sKick','m1','m2','m3','m4','lfoSlow','motion','bright']);
+    if (Math.random()<.6) L['vis.key#size']={src:src(),amt:R(.1,.3),min:0,max:1,step:.01};
+    if (Math.random()<.45) L['vis.key#rot']={src:pick(['m1','m2','lfoSlow','lfoFast','cx']),amt:R(.1,.5)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+    if (Math.random()<.3) L['vis.key#hue']={src:src(),amt:R(.2,.6),min:0,max:1,step:.01};
+    if (Math.random()<.25) L['vis.key#x']={src:pick(['m1','m2','m3','m4','cx','mx']),amt:R(.1,.3)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+    S.set('mod.links', L);
+  }
+  return { apply, randomize, DEF, SHAPES, FILLS, LUMA, BLENDS };
 })();
 
 /* ---- video/mixer.js ---- */
@@ -4438,7 +4527,8 @@ EM.scenes = (function(){
     for (const [k] of VD.EFFECTS){ const on=Math.random()<(['invert','post','kal'].includes(k)?.2:(VD.LOOK_KEYS.includes(k)?.1:.55));
       S.set('vis.map.'+k, on?{src:srcs[Math.random()*srcs.length|0], base:+(Math.random()*.3).toFixed(2), amt:+(.2+Math.random()*.6).toFixed(2)}:{src:'none',base:VD.defBase(k),amt:0}); }
     S.set('vis.cutMain',['1','2','4','8','onset'][Math.random()*5|0]); S.set('vis.cutOvl',['2','4','8','16'][Math.random()*4|0]);
-    S.set('vis.blend',String(Math.random()*5|0)); S.set('vis.fadeLen',+(Math.random()<.5?0:Math.random()*1.2).toFixed(2)); }
+    S.set('vis.blend',String(Math.random()*5|0)); S.set('vis.fadeLen',+(Math.random()<.5?0:Math.random()*1.2).toFixed(2));
+    if (EM.keyer && (S.get('vis.key').on || Math.random()<.35)) EM.keyer.randomize(); }
   /* old visuals scene format -> paths */
   function fromVisuals(v){ const o={}; if (!v) return o;
     if (v.maps) for (const k in v.maps) o['vis.map.'+k]=v.maps[k];
@@ -6166,6 +6256,29 @@ EM.uiVisuals = function(root){
   renderPool();
 };
 
+/* ---- ui/key.js ---- */
+/* Electric Mountain next · ui/key.js — the Shape & key panel on the Visuals tab (after Effect modules). */
+EM.uiKey = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, K=EM.keyer, P='vis.key';
+  const sl=(k,label,min=0,max=1,step=.01)=>slider(P,{key:k,label,min,max,step});
+  function build(pane){
+    const sw=h('span',{class:'keysw'}); const paint=()=>{ const k=S.get(P); sw.style.background=`hsl(${Math.round(k.hue*360)} 85% 55%)`; sw.style.boxShadow=`0 0 0 3px hsl(${Math.round(k.hue2*360)} 70% 60%)`; };
+    const nRow=sl('n','Sides / count',1,16,1), lumaRow=[sl('thr','Key threshold'), sl('lsoft','Key softness')];
+    const root=section('Shape & key',{color:'red',key:'key',sub:'A shape cuts into the picture and is filled with the overlay source, a colour or a changed copy of the picture. A luma key lets only bright or dark parts through. Before feedback, the feedback swirls it.'},
+      row(toggle(P,{key:'on',label:'On'}), button('🎲 Randomize',()=>K.randomize(),{learn:'random-key',title:'A new shape, fill and motion, and switches the layer on'}), toggle(P,{key:'inv',label:'Invert'}), sw),
+      grid(select(P,{key:'shape',label:'Shape',options:K.SHAPES}), select(P,{key:'fill',label:'Fill',options:K.FILLS}), select(P,{key:'blend',label:'Blend',options:K.BLENDS}),
+        select(P,{key:'at',label:'Where',options:{pre:'Before feedback',post:'On top of everything'}}),
+        sl('size','Size'), sl('x','Left / right'), sl('y','Down / up'), sl('rot','Rotation'), sl('stretch','Stretch'), sl('soft','Softness'), sl('border','Outline only'), nRow,
+        sl('rep','Tiles',1,8,1), sl('amt','Amount'), sl('hue','Fill colour'), sl('hue2','Edge colour'), sl('edge','Edge glow'),
+        select(P,{key:'luma',label:'Luma key',options:K.LUMA}), ...lumaRow));
+    const sync=()=>{ const k=S.get(P); paint(); nRow.hidden=!['3','4','6','7','8'].includes(String(k.shape)); lumaRow.forEach(e=>e.hidden=String(k.luma)==='0'); };
+    S.on(P,sync); sync();
+    const mods=pane.querySelector('[data-sec="modules"]'); if (mods) mods.after(root); else pane.append(root);
+    return root;
+  }
+  return { build };
+})();
+
 /* ---- ui/mix.js ---- */
 /* Electric Mountain next · ui/mix.js — the Mix tab: console, video mixer, Record & Render */
 EM.uiMix = function(root){
@@ -6563,6 +6676,13 @@ EM.tour = (function(){
       {el:'[data-mod="arp"]',t:'Voices',b:`<p>Score, pad, spectral scanner, drums and texture each have an on switch, a sound and mappings: which picture feature moves which setting. The illi voices (Glide lead, Dark tape, Sub boom, Beatfreaq dust…) are in the Sound menus.</p>`},
       {el:'[data-sec="sampler"]',t:'Sampler',b:`<p>One sampler for sound and video: the next tour shows it.</p>`},
       {el:'#as-midiBtn',t:'MIDI out',b:`<p>Sends the score to your DAW or hardware: notes ch 1, pad ch 2, drums ch 10, sampler slots ch 11–16.</p>`}]},
+    key:{name:'Shape & key',sub:'Cut shapes into the picture',steps:[
+      {el:'[data-sec="key"]',t:'Shape & key',b:`<p>A shape cuts into the picture and gets filled with something else: the overlay source, a colour, or a changed copy of the picture itself.</p>`},
+      {el:'[data-path="vis.key#shape"]',t:'Shape',b:`<p>Circle, box, diamond, polygon, star, ring, stripes, checker or wedges. <em>Tiles</em> repeats it across the screen; <em>Outline only</em> draws just the edge.</p>`},
+      {el:'[data-path="vis.key#fill"]',t:'Fill',b:`<p>What shows inside: the overlay source, a flat colour, the inverted picture, swapped colours, a mirror image, or black. <em>Blend</em> adds, differences or multiplies it instead of replacing.</p>`},
+      {el:'[data-path="vis.key#luma"]',t:'Luma key',b:`<p>Lets only the bright or the dark parts through. With the shape set to <em>No shape</em> it is a plain keyer.</p>`},
+      {el:'[data-path="vis.key#at"]',t:'Where',b:`<p><em>Before feedback</em> feeds the shape into video feedback and echo so it smears and tunnels; <em>On top</em> keeps it crisp over everything.</p>`},
+      {el:'[data-learn="random-key"]',t:'Randomize',b:`<p>A new shape, fill and colours, often with size or rotation linked to the beat or a modulator. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too. Assign mod moves any slider here.</p>`}]},
     gran:{name:'Granular',sub:'Clouds of tiny grains from any sound, or the rig itself',steps:[
       {el:'[data-sec="gran"]',t:'Granular',b:`<p>The granular sampler plays many tiny pieces (<em>grains</em>) of a sound at once: smeared clouds, frozen chords, stutters, shimmer.</p>`},
       {el:'#granStarter',t:'A reel',b:`<p>Start with the <em>Starter reel</em>, load a sound, or take 30 seconds <em>From the track</em>. It gets cut into splices at its hits.</p>`},
@@ -6610,7 +6730,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','visuals','mod','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','visuals','key','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -6762,7 +6882,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiGran.build(L.panes.sound.querySelector('#smpMount')); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiGran.build(L.panes.sound.querySelector('#smpMount')); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
