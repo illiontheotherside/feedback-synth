@@ -4410,7 +4410,7 @@ EM.scenes = (function(){
     for (const [k] of VD.EFFECTS) S.set('vis.map.'+k,{src:'none',base:VD.defBase(k),amt:0},'scene');
     for (const k in p.m){ const [src,base,amt]=p.m[k]; S.set('vis.map.'+k,{src,base,amt},'scene'); }
     S.set('vis.cutMain',p.cutMain,'scene'); S.set('vis.cutOvl',p.cutOvl,'scene'); S.set('vis.blend',p.blend,'scene'); S.set('vis.fadeLen',p.fadeLen,'scene'); }
-  function randomizeVisuals(){ const srcs=['level','bass','lowmid','mid','high','centroid','beat','onset','flux','lfoSlow','lfoFast','rand','sNote','sKick','sSnare','sHat','sChord','sScan'];
+  function randomizeVisuals(){ const srcs=['m1','m2','m3','m4','m5','m6','m7','m8','bright','motion','edges','sat','cx','level','bass','lowmid','mid','high','centroid','beat','onset','flux','lfoSlow','lfoFast','rand','sNote','sKick','sSnare','sHat','sChord','sScan'];
     for (const [k] of VD.EFFECTS){ const on=Math.random()<(['invert','post','kal'].includes(k)?.2:(VD.LOOK_KEYS.includes(k)?.1:.55));
       S.set('vis.map.'+k, on?{src:srcs[Math.random()*srcs.length|0], base:+(Math.random()*.3).toFixed(2), amt:+(.2+Math.random()*.6).toFixed(2)}:{src:'none',base:VD.defBase(k),amt:0}); }
     S.set('vis.cutMain',['1','2','4','8','onset'][Math.random()*5|0]); S.set('vis.cutOvl',['2','4','8','16'][Math.random()*4|0]);
@@ -5350,7 +5350,7 @@ function randomize(){
     'pad.wave':pick(['sawtooth','square','triangle','sine','em-octave','em-hollow','em-dark']), 'pad.glide':+Math.random().toFixed(2), 'pad.sev':Math.random()<.6,
     'spec.on':Math.random()<.35, 'spec.tuning':pick(['scale','harm','free']), 'drum.on':Math.random()<.75, 'drum.anchor':Math.random()<.6, 'drum.kit':pick(['analog','tight','boom','em-sub','em-dust']), 'drum.tune':+Math.random().toFixed(2),
     'noise.on':Math.random()<.35, 'fx.dtime':pick(['0.5','0.75','1','1.5'])};
-  const maps={}; for (const [k,,d] of TARGETS){ maps[k]= Math.random()<.5 ? {...d} : {src:pick(FEATURES)[0], base:+(Math.random()*.6).toFixed(2), amt:+(Math.random()*1.4-.4).toFixed(2)}; }
+  const maps={}; for (const [k,,d] of TARGETS){ maps[k]= Math.random()<.5 ? {...d} : {src:(Math.random()<.7?pick(FEATURES)[0]:pick(['beat','bass','level','onset','m1','m2','m3','m4','m5','m6','m7','m8'])), base:+(Math.random()*.6).toFixed(2), amt:+(Math.random()*1.4-.4).toFixed(2)}; }
   maps['fx.filter']={src:'none',base:1,amt:.5}; maps['arp.level'].base=Math.max(.4,maps['arp.level'].base);
   applyState({p,maps}); currentScene=''; renderScenes(); $('sceneInfo').textContent='Randomized. Save it as a scene if you like it.';
 }
@@ -5521,7 +5521,7 @@ EM.synthLoop = (function(){
       av.style.width=(avS*100).toFixed(0)+'%'; va.style.width=(vaS*100).toFixed(0)+'%'; },{phase:90,every:3});
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
-  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -6208,10 +6208,24 @@ EM.uiMod = (function(){
   addEventListener('keydown',e=>{ if (e.key==='Escape' && assigning) setAssign(false); });
   function assignButton(){ const b=button(assigning?'Done assigning':'Assign mod',()=>setAssign(!assigning),{title:'Tap any slider and pick a sound, picture or modulator signal to move it',class:'modassign'}); btns.add(b); return b; }
 
+  /* ---- randomize: new modulators, and new links into the signal chain ---- */
+  const rpick=a=>a[Math.floor(Math.random()*a.length)], r2=x=>+x.toFixed(2);
+  function randomizeMods(){ const types=Object.keys(M.TYPES).filter(t=>t!=='off'), srcs=M.list().map(([k])=>k).filter(k=>k!=='none');
+    for (let i=1;i<=M.N;i++){ const t=rpick(types), g={type:t, rate:r2(.1+Math.random()*.7), sync:Math.random()<.5?'free':rpick(Object.keys(M.SYNC).filter(k=>k!=='free')),
+        shape:r2(Math.random()), wave:rpick(Object.keys(M.WAVES)), src:'none'};
+      if (M.NEEDS_IN.has(t)) g.src=rpick(srcs.filter(k=>k!=='m'+i)); else if (!M.NO_IN.has(t) && Math.random()<.4) g.src=rpick(['beat','onset','bass','motion','m'+(i%M.N+1)]);
+      S.set('mod.g'+i, g, 'scene'); } }
+  function randomizeLinks(){ const els=[...document.querySelectorAll(linkable)].filter(el=>okPath(el.dataset.path) && !el.closest('#modpop') && !el.dataset.path.startsWith('mod.g') && el.closest('.pane') && EM.app.tabs.includes(el.closest('.pane').dataset.tab));
+    const L={}, n=Math.min(els.length, 3+Math.floor(Math.random()*4)), srcs=['m1','m2','m3','m4','m5','m6','m7','m8','beat','bass','onset','level','motion','bright'];
+    for (let k=0;k<n;k++){ const el=els.splice(Math.floor(Math.random()*els.length),1)[0]; if (!el) break;
+      L[el.dataset.path]={src:rpick(srcs), amt:r2((Math.random()<.5?-1:1)*(.15+Math.random()*.35)), min:+el.min, max:+el.max, step:+el.step||.01}; }
+    S.set('mod.links', L); toast(Object.keys(L).length+' sliders now move by themselves. Clear all links to undo.'); }
+
   /* ---- the tab ---- */
   function build(pane){
     const cards=Array.from({length:M.N},(_,i)=>card(i+1));
     const mods=section('Modulators',{color:'red',key:'mods',sub:'Eight signal makers, inspired by modular synths. Each can run by itself, follow the tempo, or be pushed by a sound, picture or another modulator. Pick them as sources anywhere: effect mappings, the Sound tab, console automation, the video mixer, or any slider with Assign mod.'},
+      row(button('🎲 Randomize mods',randomizeMods,{learn:'random-mods',title:'New types and settings for all eight modulators'}), button('🎲 Randomize links',randomizeLinks,{learn:'random-links',title:'Link a few random sliders in this view to random signals'})),
       h('div',{class:'modcards'}, cards));
     const links=section('Assign to any slider',{color:'blu',key:'modlinks',sub:'Press Assign mod, tap a slider anywhere in the rig, then choose what moves it: a sound feature, a picture feature or a modulator, and how far. Linked sliders show a moving line.'},
       row(assignButton(), button('Clear all links',()=>{ if (confirm('Remove every modulation link?')) S.set('mod.links',{}); })), linkList);
@@ -6223,7 +6237,7 @@ EM.uiMod = (function(){
         const i=k.indexOf('#'), v=i<0?S.get(k):(S.get(k.slice(0,i))||{})[k.slice(i+1)], mn=+el.min, mx=+el.max; bar.style.width=Math.max(0,Math.min(100,(v-mn)/((mx-mn)||1)*100))+'%'; }
     },{phase:90,every:3});
   }
-  return { build, button:assignButton, mark, renderLinks, setAssign, get assigning(){ return assigning; } };
+  return { randomizeMods, randomizeLinks, build, button:assignButton, mark, renderLinks, setAssign, get assigning(){ return assigning; } };
 })();
 
 /* ---- ui/wear.js ---- */
@@ -6318,6 +6332,7 @@ EM.tour = (function(){
       {el:'[data-path="vx.every"]',t:'Auto on the beat',b:`<p><em>Cut</em> swaps instantly; <em>Auto</em> runs the transition; this does it every few bars by itself. The T-bar can also follow a signal.</p>`}]},
     mod:{name:'Modulation',sub:'Make anything move by itself',steps:[
       {el:'.tab[data-tab="mod"]',t:'The Mod tab',b:`<p>Eight modulators, inspired by modular synths: LFOs, smooth and stepped random, Perlin drift, a Turing machine, a bouncing ball, a pendulum, chaos, Euclidean rhythms, envelopes, slew and more.</p>`},
+      {el:'[data-learn="random-mods"]',t:'Randomize',b:`<p><em>Randomize mods</em> rolls new types and settings for all eight. <em>Randomize links</em> wires a few random sliders in this view to random signals, so new parts of the rig start moving. Both can be MIDI-learned.</p>`},
       {el:'[data-modslot="1"] [data-path="mod.g1#type"]',t:'Pick a type',b:`<p>Choose what Mod 1 does. The little screen next to it draws its signal.</p>`},
       {el:'[data-modslot="1"] [data-path="mod.g1#sync"]',t:'Speed',b:`<p><em>Free</em> uses the Rate slider; the other choices lock it to the tempo, from 1/16 to 8 bars. <em>Shape</em> changes meaning with the type (skew, smoothness, bounciness, chance, pulses…).</p>`},
       {el:'[data-modslot="1"] [data-path="mod.g1#src"]',t:'Input',b:`<p>A modulator can be pushed by a signal: the beat drops the ball or fires the envelope, motion steps the Turing machine, or another modulator restarts the LFO.</p>`},
