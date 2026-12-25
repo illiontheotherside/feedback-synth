@@ -219,6 +219,14 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 @media (pointer:coarse){.granreel{height:120px}}
 
 .keysw{display:inline-block;width:22px;height:22px;border-radius:50%;margin:0 6px;vertical-align:middle;border:1px solid #000}
+
+/* frame store pads */
+.fspads{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:8px 0}
+.fspad{position:relative;aspect-ratio:16/9;height:auto!important;min-width:0!important;padding:0!important;overflow:hidden;min-height:0;background:#0b0b0a!important;border:1px solid #000}
+.fspad canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.95}
+.fspad span{position:absolute;left:4px;top:2px;font:12px var(--f-led,monospace);color:#ff8a1e;text-shadow:0 0 4px #000}
+.fspad.on{outline:2px solid #ff8a1e;outline-offset:1px}
+@media (max-width:760px){.fspads{grid-template-columns:repeat(4,1fr)}}
 </style></head>
 <body>
 <script>
@@ -1103,6 +1111,7 @@ EM.pipeline = (function(){
       {tA:I.main.tex, tP:I.prev.tex, tB:I.ovl.tex, tF:fb[fbi].tex});
     fbi=1-fbi; let out=fb[fbi].tex;
     if (EM.keyer) out=EM.keyer.apply(out, I, now, 'pre');   // shape & key before feedback: the feedback swirls it
+    if (EM.fstore) out=EM.fstore.apply(out, I, now, 'pre');  // frame store transitions before feedback
     const dt=Math.max(0,Math.min(.1,(now-lastDraw)/1000)); lastDraw=now; const f60=dt*60;
     if (fx.vfb.on){ const v=fx.vfb;
       G.draw(P.vfb, vf[1-vfi], {res:[W,H], amt:Math.min(1,val.vfb), mode:{i:parseInt(v.mode)}, zoom:Math.pow(v.zoom,f60), rot:(v.rot-.5)*.12*f60,
@@ -1132,6 +1141,7 @@ EM.pipeline = (function(){
         U.shake=[(nx*.012+Math.cos(ang)*j*.02)*sk,(ny*.012+Math.sin(ang)*j*.02)*sk,(Math.sin(t*.8)*.012+(A.rand-.5)*j*.03)*sk,.06*sk]; } else U.shake=[0,0,0,0];
       G.draw(P.look, lk[1-li], U, {tIn:out, tPrev:lk[li].tex, tDirt:dirt, tRing:{arr:ring}}); li=1-li; out=lk[li].tex;
     } else lookFresh=true;
+    if (EM.fstore) out=EM.fstore.apply(out, I, now, 'post'); // frame store transitions on top
     if (EM.keyer) out=EM.keyer.apply(out, I, now, 'post');  // shape & key on top
     return {tex:out, gain};
   }
@@ -2359,6 +2369,87 @@ EM.output = (function(){
       const c=popup.document.createElement('canvas'); c.width=canvas.width; c.height=canvas.height; c.style.cssText='max-width:100%;max-height:100%';
       popup.document.body.appendChild(c); popCtx=c.getContext('2d'); popup.addEventListener('keydown',e=>dispatchEvent(new KeyboardEvent('keydown',{key:e.key}))); return true; },
   };
+})();
+
+/* ---- video/fstore.js ---- */
+/* Electric Mountain next · video/fstore.js — Frame store + transition fader (in the spirit of LZX frame stores and
+   video switcher T-bars). Eight stills grabbed from the picture live on the GPU. The fader moves between the live picture
+   and the chosen still through a transition: crossfade, wipes, iris, diamond, clock, blinds, dissolve, luma wipe, push,
+   zoom, pixelate. Go / Back run the fader over a number of beats; Auto freezes a frame on every N beats (or on any
+   signal) and dissolves back to live through the transition. State vis.fs = {...}; Assign mod moves every number.
+   Stills are not saved in scenes (they are pictures); the settings are. */
+EM.fstore = (function(){
+  const S=EM.state, G=EM.gl, N=8;
+  const DEF={on:false, at:'post', slot:0, fade:0, type:'0', soft:.15, len:'2', auto:'off', n:8, edge:0, hue:.08};
+  S.define('vis.fs', DEF, {label:'Frame store'});
+  const TYPES={0:'Crossfade',1:'Wipe left to right',2:'Wipe top to bottom',3:'Iris',4:'Diamond',5:'Clock',6:'Blinds',7:'Dissolve',8:'Luma wipe',9:'Push',10:'Zoom',11:'Pixelate through'};
+  const LENS={'0.25':'1/16 note','0.5':'1/8 note','1':'1 beat','2':'2 beats','4':'1 bar','8':'2 bars','16':'4 bars'};
+  const AUTO=()=>Object.assign({off:'Off (Go / Back by hand)','1':'Every beat','2':'Every 2 beats','4':'Every bar','8':'Every 2 bars','16':'Every 4 bars'},
+    ...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none').map(([k,v])=>({[k]:'On '+v})));
+  const FS=`#version 300 es
+precision highp float; in vec2 vUv; out vec4 o;
+uniform sampler2D tIn, tF; uniform vec2 res; uniform int type; uniform float t, soft, n, edge; uniform vec3 ec;
+float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+void main(){
+  float sa=res.x/res.y; vec2 uv=vUv, p=(uv-.5)*vec2(sa,1.);
+  vec3 A=texture(tIn,uv).rgb, B=texture(tF,uv).rgb; float s=max(soft*.5,.002), v=0.;
+  if (type==9){ vec3 a=texture(tIn,uv+vec2(t,0.)).rgb, b=texture(tF,uv-vec2(1.-t,0.)).rgb; o=vec4(uv.x+t<1.?a:b,1.); return; }
+  if (type==10){ float z=max(t,.001); vec2 q=(uv-.5)/z+.5; float inside=step(abs(q.x-.5),.5)*step(abs(q.y-.5),.5); vec3 b=texture(tF,q).rgb; o=vec4(mix(A,b,inside*smoothstep(0.,.15,t)),1.); return; }
+  if (type==11){ float px=max(1.,floor(mix(1.,64.,1.-abs(t*2.-1.)))); vec2 q=(floor(uv*res/px)+.5)*px/res; o=vec4(mix(texture(tIn,q).rgb,texture(tF,q).rgb,smoothstep(.45,.55,t)),1.); return; }
+  if (type==0) { o=vec4(mix(A,B,t),1.); return; }
+  if (type==1) v=uv.x; else if (type==2) v=1.-uv.y; else if (type==3) v=length(p)/length(vec2(sa*.5,.5)); else if (type==4) v=(abs(p.x)+abs(p.y))/(sa*.5+.5);
+  else if (type==5) v=fract(atan(p.x,p.y)/6.2831853+.5); else if (type==6) v=fract(uv.x*max(2.,n)); else if (type==7) v=h(floor(uv*res/3.)); else v=dot(B,vec3(.299,.587,.114));
+  float k=t*(1.+2.*s), m=smoothstep(0.,1.,(k-v)/(2.*s)+.5);
+  vec3 col=mix(A,B,m); if (edge>.001) col+=ec*edge*(1.-abs(m*2.-1.))*1.5*step(.001,t)*step(t,.999);
+  o=vec4(col,1.);
+}`;
+  let P=null, Pc=null, T=[null,null], ti=0; const slots=Array.from({length:N},()=>({T:null, full:false, thumb:null}));
+  let grabAt=-1, thumbFor=-1, beats=0, wasBeat=false, armed=true, anim=0, target=0, last=0, rate=0;
+  const ev=new EventTarget();
+  const hsv=(h,s=.7,v=1)=>{ const f=n=>{ const k=(n+h*6)%6; return v-v*s*Math.max(0,Math.min(k,4-k,1)); }; return [f(5),f(3),f(1)]; };
+  const cur=()=>Math.min(N-1,Math.floor((+S.get('vis.fs').slot||0)*N));
+  const lenMs=c=>(EM.clock?EM.clock.beatMs():500)*parseFloat(c.len||'2');
+  function go(){ target=1; } function back(){ target=0; }
+  function grab(i){ grabAt=i==null?cur():i; }
+  function select(i){ S.set('vis.fs',Object.assign({},S.raw('vis.fs'),{slot:+((i+.5)/N).toFixed(3)})); }
+  function apply(out, I, now, at){
+    const c=S.get('vis.fs'); if (!c) return out;
+    const [W,H]=EM.pipeline.size;
+    if (grabAt>=0 && (c.at||'post')===at){ const sl=slots[grabAt]; sl.T=G.fit(sl.T,W,H); if (!Pc) Pc=G.program('blit',EM.SH.BLIT); G.draw(Pc, sl.T, {gain:1}, {t:out}); sl.full=true; thumbFor=grabAt; grabAt=-1; ev.dispatchEvent(new Event('grab')); }
+    if (!c.on || (c.at||'post')!==at) return out;
+    // auto: freeze a frame and dissolve back to live
+    const A=I.A||{}, isBeat=A.beat>.95; if (isBeat && !wasBeat) beats++; wasBeat=isBeat;
+    const dt=Math.max(0,Math.min(100,now-last)); last=now;
+    if (c.auto && c.auto!=='off'){ let fire=false; const nb=parseFloat(c.auto);
+      if (isFinite(nb)){ if (isBeat && beats%nb===0 && armed){ fire=true; armed=false; } if (!isBeat) armed=true; }
+      else { const v=EM.audio.sig(c.auto); if (armed && v>.55){ fire=true; armed=false; } else if (v<.35) armed=true; }
+      if (fire){ const sl=slots[cur()]; sl.T=G.fit(sl.T,W,H); if (!Pc) Pc=G.program('blit',EM.SH.BLIT); G.draw(Pc, sl.T, {gain:1}, {t:out}); sl.full=true; thumbFor=cur(); anim=1; target=0; } }
+    rate=dt/Math.max(30,lenMs(c)); anim+=Math.sign(target-anim)*Math.min(Math.abs(target-anim),rate);
+    const t=Math.max(0,Math.min(1,Math.max(+c.fade||0,anim))), sl=slots[cur()];
+    if (t<=.0005 || !sl.full) return out;
+    if (!P) P=G.program('fstore',FS);
+    T[0]=G.fit(T[0],W,H); T[1]=G.fit(T[1],W,H); ti=1-ti;
+    G.draw(P, T[ti], {res:[W,H], type:{i:+c.type}, t, soft:+c.soft, n:+c.n, edge:+c.edge, ec:hsv(+c.hue)}, {tIn:out, tF:sl.T.tex});
+    return T[ti].tex;
+  }
+  /* thumbnails: drawn from the screen right after the frame that grabbed */
+  EM.output.post.push(()=>{ if (thumbFor<0) return; const sl=slots[thumbFor]; thumbFor=-1; const cv=sl.thumb||(sl.thumb=document.createElement('canvas')); cv.width=96; cv.height=54;
+    try{ cv.getContext('2d').drawImage(document.getElementById('out'),0,0,96,54); }catch(e){} ev.dispatchEvent(new Event('thumb')); });
+  function clearAll(){ for (const sl of slots){ sl.full=false; } anim=0; target=0; ev.dispatchEvent(new Event('thumb')); }
+  /* 🎲 brings it into the chain: grabs a still if there is none, picks a transition and a rhythm */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  function randomize(){
+    const auto=Math.random()<.7?pick(['1','2','2','4','4','8']):Math.random()<.5?pick(['onset','sKick','sSnare','m1','m2','m3','m4']):'off';
+    const slot=Math.floor(Math.random()*N);
+    S.set('vis.fs',Object.assign({},S.raw('vis.fs'),{on:true, at:Math.random()<.7?'post':'pre', slot:+((slot+.5)/N).toFixed(3), fade:0, type:String(Math.floor(Math.random()*12)), soft:R(0,.5),
+      len:pick(['0.5','1','1','2','2','4']), auto, n:pick([4,6,8,12,16]), edge:Math.random()<.5?0:R(.3,1), hue:R(0,1)}));
+    if (!slots[slot].full) grab(slot);
+    const L=Object.assign({},S.raw('mod.links')); delete L['vis.fs#fade']; delete L['vis.fs#slot'];
+    if (auto==='off') L['vis.fs#fade']={src:pick(['lfoSlow','m1','m2','bass','level']),amt:R(.4,.9),min:0,max:1,step:.01};
+    if (Math.random()<.25) L['vis.fs#slot']={src:pick(['m1','m2','m3','m4','rand']),amt:R(.3,.9),min:0,max:1,step:.01};
+    S.set('mod.links',L);
+  }
+  return { apply, grab, go, back, select, randomize, clearAll, slots, cur, ev, TYPES, LENS, AUTO, N, get anim(){ return anim; } };
 })();
 
 /* ---- lib/mp4-muxer.js ---- */
@@ -4528,7 +4619,8 @@ EM.scenes = (function(){
       S.set('vis.map.'+k, on?{src:srcs[Math.random()*srcs.length|0], base:+(Math.random()*.3).toFixed(2), amt:+(.2+Math.random()*.6).toFixed(2)}:{src:'none',base:VD.defBase(k),amt:0}); }
     S.set('vis.cutMain',['1','2','4','8','onset'][Math.random()*5|0]); S.set('vis.cutOvl',['2','4','8','16'][Math.random()*4|0]);
     S.set('vis.blend',String(Math.random()*5|0)); S.set('vis.fadeLen',+(Math.random()<.5?0:Math.random()*1.2).toFixed(2));
-    if (EM.keyer && (S.get('vis.key').on || Math.random()<.35)) EM.keyer.randomize(); }
+    if (EM.keyer && (S.get('vis.key').on || Math.random()<.35)) EM.keyer.randomize();
+    if (EM.fstore && (S.get('vis.fs').on || Math.random()<.3)) EM.fstore.randomize(); }
   /* old visuals scene format -> paths */
   function fromVisuals(v){ const o={}; if (!v) return o;
     if (v.maps) for (const k in v.maps) o['vis.map.'+k]=v.maps[k];
@@ -6279,6 +6371,30 @@ EM.uiKey = (function(){
   return { build };
 })();
 
+/* ---- ui/fstore.js ---- */
+/* Electric Mountain next · ui/fstore.js — the Frame store panel on the Visuals tab (after Shape & key). */
+EM.uiFstore = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, F=EM.fstore, P='vis.fs';
+  const sl=(k,label,min=0,max=1,step=.01)=>slider(P,{key:k,label,min,max,step});
+  function build(pane){
+    const tap=EM.track.isPhone?'Tap':'Click';
+    const pads=F.slots.map((s,i)=>{ const b=h('button',{type:'button',class:'fspad','data-slot':i,'aria-label':'Still '+(i+1),title:'Empty: grabs the picture. Full: picks this still.'}, h('span',{},String(i+1)));
+      b.onclick=()=>{ if (!F.slots[i].full) F.grab(i); F.select(i); }; return b; });
+    const paint=()=>{ const c=F.cur(); pads.forEach((b,i)=>{ const s=F.slots[i]; b.classList.toggle('on',i===c); b.classList.toggle('full',s.full);
+      const old=b.querySelector('canvas'); if (s.full && s.thumb){ if (old!==s.thumb){ old&&old.remove(); b.prepend(s.thumb); } } else if (old) old.remove(); }); };
+    F.ev.addEventListener('thumb',paint); F.ev.addEventListener('grab',paint); S.on(P,paint);
+    const root=section('Frame store',{color:'yel',key:'fstore',sub:`Eight stills grabbed from the picture. ${tap} an empty pad to grab, a full one to pick it. The fader moves from live to the still through a transition; Auto freezes a frame on the beat and dissolves back.`},
+      row(toggle(P,{key:'on',label:'On'}), button('🎲 Randomize',()=>F.randomize(),{learn:'random-fs',title:'A transition and a rhythm, grabs a still if needed, switches it on'}),
+        button('Grab',()=>F.grab(),{learn:'fs-grab',title:'Grab the picture into the chosen pad'}), button('Go ▶',()=>F.go(),{learn:'fs-go',class:'primary',title:'Run the transition to the still'}), button('◀ Live',()=>F.back(),{learn:'fs-back',title:'Run the transition back to live'}), button('Clear',()=>F.clearAll())),
+      h('div',{class:'fspads'},pads),
+      grid(select(P,{key:'type',label:'Transition',options:F.TYPES}), sl('fade','Fader (live → still)'), select(P,{key:'len',label:'Go / auto length',options:F.LENS}), select(P,{key:'auto',label:'Auto freeze',options:F.AUTO}),
+        sl('soft','Edge softness'), sl('n','Blinds',2,24,1), sl('edge','Edge glow'), sl('hue','Edge colour'), sl('slot','Pad (for modulation)'), select(P,{key:'at',label:'Where',options:{post:'On top',pre:'Before feedback'}})));
+    const mods=pane.querySelector('[data-sec="key"]')||pane.querySelector('[data-sec="modules"]'); if (mods) mods.after(root); else pane.append(root);
+    paint(); return root;
+  }
+  return { build };
+})();
+
 /* ---- ui/mix.js ---- */
 /* Electric Mountain next · ui/mix.js — the Mix tab: console, video mixer, Record & Render */
 EM.uiMix = function(root){
@@ -6683,6 +6799,13 @@ EM.tour = (function(){
       {el:'[data-path="vis.key#luma"]',t:'Luma key',b:`<p>Lets only the bright or the dark parts through. With the shape set to <em>No shape</em> it is a plain keyer.</p>`},
       {el:'[data-path="vis.key#at"]',t:'Where',b:`<p><em>Before feedback</em> feeds the shape into video feedback and echo so it smears and tunnels; <em>On top</em> keeps it crisp over everything.</p>`},
       {el:'[data-learn="random-key"]',t:'Randomize',b:`<p>A new shape, fill and colours, often with size or rotation linked to the beat or a modulator. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too. Assign mod moves any slider here.</p>`}]},
+    fstore:{name:'Frame store',sub:'Freeze stills and transition to them',steps:[
+      {el:'[data-sec="fstore"]',t:'Frame store',b:`<p>Eight stills grabbed from the picture, and a fader that moves from the live picture to a still through a transition.</p>`},
+      {el:'.fspads',t:'The pads',b:`<p>${phone?'Tap':'Click'} an empty pad to grab what's on screen; ${phone?'tap':'click'} a full one to pick it. <em>Grab</em> refills the chosen pad.</p>`},
+      {el:'[data-path="vis.fs#type"]',t:'Transition',b:`<p>Crossfade, wipes, iris, diamond, clock, blinds, dissolve, luma wipe, push, zoom or pixelate. <em>Edge softness</em> and <em>Edge glow</em> shape the line.</p>`},
+      {el:'[data-learn="fs-go"]',t:'Go and Live',b:`<p><em>Go</em> runs the transition to the still over the chosen length in beats; <em>Live</em> runs it back. The <em>Fader</em> does it by hand, or with Assign mod.</p>`},
+      {el:'[data-path="vis.fs#auto"]',t:'Auto freeze',b:`<p>Freezes a frame every few beats, or on a hit, a drum or a modulator, then dissolves back to live through the transition. Stutter-y and rhythmic.</p>`},
+      {el:'[data-learn="random-fs"]',t:'Randomize',b:`<p>A new transition and rhythm, grabs a still if the pad is empty, and switches it on. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too.</p>`}]},
     gran:{name:'Granular',sub:'Clouds of tiny grains from any sound, or the rig itself',steps:[
       {el:'[data-sec="gran"]',t:'Granular',b:`<p>The granular sampler plays many tiny pieces (<em>grains</em>) of a sound at once: smeared clouds, frozen chords, stutters, shimmer.</p>`},
       {el:'#granStarter',t:'A reel',b:`<p>Start with the <em>Starter reel</em>, load a sound, or take 30 seconds <em>From the track</em>. It gets cut into splices at its hits.</p>`},
@@ -6730,7 +6853,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with the sound mixed through the console. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>Loaded track</em> renders the song exactly. <em>Live take</em> uses your recording of everything you played.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','visuals','key','mod','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','visuals','key','fstore','mod','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -6882,7 +7005,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiGran.build(L.panes.sound.querySelector('#smpMount')); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiGran.build(L.panes.sound.querySelector('#smpMount')); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
