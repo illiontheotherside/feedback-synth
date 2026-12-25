@@ -273,6 +273,19 @@ h3,details.fold summary{font-family:var(--f-title);font-weight:700;font-size:cal
 .feskips{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:8px 0} .feskips .lab{width:100%}
 .feskips .tog{min-height:30px;padding:4px 9px;font-size:12px} .feskips .tog[aria-pressed="true"]{text-decoration:line-through;background:#2a2a2a;color:#ff8a3d;box-shadow:inset 0 0 0 1.5px #ff8a3d}
 .feskip{font:600 11px var(--body);color:#ff8a3d;text-transform:uppercase;letter-spacing:.06em}
+
+/* ---- Combinator, patches, sidechain ---- */
+.cbgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin:8px 0}
+.cbcard{border:1.5px dashed #ffffff33;border-radius:4px;padding:8px} .cbcard.btn{background:#0000001a}
+.cbhead{display:flex;gap:6px;align-items:center;margin-bottom:4px} .cbname{flex:1;min-width:0;font:700 15px var(--f-title,var(--font));text-transform:uppercase;letter-spacing:.06em;background:#0b0b0a;color:#ffb070;border:1px solid #ffffff22;border-radius:3px;padding:5px 7px}
+.cbhead button.on{background:#ff8a3d;color:#111}
+.cblist{display:flex;flex-direction:column;gap:4px;margin-top:6px} .cbt{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;font:12px var(--body)}
+.cbn{flex:1 1 100%;opacity:.85} .cbr{display:flex;align-items:center;gap:4px;flex:1 1 90px} .cbr small{opacity:.7;font-size:11px} .cbr input{flex:1;min-width:0}
+.cbt .tog{min-height:28px;padding:3px 8px;font-size:11px}
+body.combi-assign input[type=range][data-path],body.combi-assign button.tog[data-path]{outline:2px dashed #ffd166;outline-offset:2px}
+.patchsel{max-width:180px;font-size:13px}
+.duckchs{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px} .duckchs .lab{width:100%} .duckchs .tog{min-height:30px;padding:4px 9px;font-size:12px}
+.duckmeter{display:inline-block;height:10px;width:0;max-width:120px;background:#7cf2c8;border-radius:2px;box-shadow:0 0 8px #7cf2c8aa;transition:width .05s}
 </style></head>
 <body>
 <script>
@@ -358,6 +371,7 @@ EM.mod = (function(){
     sNote:'Synth notes',sKick:'Synth kick',sSnare:'Synth snare',sHat:'Synth hats',sChord:'Synth chord',sScan:'Synth scan line',lfoSlow:'LFO slow',lfoFast:'LFO fast',rand:'Random per beat'};
   const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
     motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
+  const MAC={}; for (let i=1;i<=8;i++) MAC['k'+i]='Knob '+i; for (let i=1;i<=4;i++) MAC['b'+i]='Button '+i;   // the Combinator's macros
   const SEQ={}; for (let i=1;i<=4;i++){ SEQ['q'+i+'Note']=i+' · Note'; SEQ['q'+i+'Gate']=i+' · Gate'; SEQ['q'+i+'Mod']=i+' · Mod row'; } // from the cartesian sequencers (qNote, qGate… still work for sequencer 1)
   const TYPES={off:'Off',lfo:'LFO',random:'Random (smooth / stepped)',drift:'Drift (Perlin)',turing:'Turing machine',ball:'Bouncing ball',pendulum:'Pendulum',
     logistic:'Logistic map (chaos)',euclid:'Euclidean rhythm',prob:'Probability gate',cell:'Cellular automaton',env:'Envelope (rise / fall)',
@@ -386,9 +400,10 @@ EM.mod = (function(){
     for (const k in PIC) L.push([k,'Picture · '+PIC[k]]);
     for (let i=1;i<=N;i++) L.push(['m'+i,'Mod '+i]);
     for (const k in SEQ) L.push([k,'Sequencer · '+SEQ[k]]);
+    for (const k in MAC) L.push([k,'Combinator · '+MAC[k]]);
     return L; }
   const options=o=>Object.fromEntries(list(o));
-  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:k;
+  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:MAC[k]?'Combinator · '+MAC[k]:k;
 
   const fresh=()=>({ph:0,ph2:0,v:0,tgt:0,y:0,vy:0,th:0,w:0,reg:0xA5,cells:0x0180,step:-1,x:.37,env:0,stage:0,inHi:false,n0:Math.random(),n1:Math.random(),r0:0,r1:0});
   let st=Array.from({length:N},fresh);
@@ -445,12 +460,14 @@ EM.mod = (function(){
   /* links -> state overlay */
   function links(A){
     const L=S.raw('mod.links')||{}, ov=new Map();
-    for (const lk in L){ const l=L[lk]; if (!l||!l.src||l.src==='none'||!l.amt) continue;
+    for (const lk in L){ const l=L[lk]; if (!l||!l.src||l.src==='none'||(!l.amt&&l.lo==null&&!l.bool)) continue;
       const i=lk.indexOf('#'), path=i<0?lk:lk.slice(0,i), key=i<0?null:lk.slice(i+1), v=clamp(+A[l.src]||0), mn=+l.min||0, mx=l.max==null?1:+l.max, span=(mx-mn)||1;
       const q=x=>{ x=clamp(x,mn,mx); return l.step>=1?Math.round(x):x; };
+      // lo/hi: an absolute range (the Combinator's knobs: the knob sweeps the control from lo to hi); bool: a switch (on when the signal is above half)
+      const f=b=>l.bool?(v>.5?!!l.hi:!!l.lo):l.lo!=null?q(+l.lo+(+l.hi-+l.lo)*v):q(b+l.amt*v*span);
       if (key){ let o=ov.get(path); if (!o){ const r=S.raw(path); if (!r||typeof r!=='object') continue; o=Object.assign({},r); ov.set(path,o); }
-        const b=+o[key]; if (isFinite(b)) o[key]=q(b+l.amt*v*span); }
-      else { const b=+(ov.has(path)?ov.get(path):S.raw(path)); if (isFinite(b)) ov.set(path,q(b+l.amt*v*span)); } }
+        const b=+o[key]; if (l.bool||isFinite(b)) o[key]=f(b); }
+      else { const b=+(ov.has(path)?ov.get(path):S.raw(path)); if (l.bool||isFinite(b)) ov.set(path,f(b)); } }
     S.overlay(ov);
   }
 
@@ -458,14 +475,15 @@ EM.mod = (function(){
     const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (!A) return;
     const F=EM.AS&&EM.AS.F_; if (F) for (const k in PIC) A[k]=+F[k]||0;
     const rnd=EM.rnd||Math.random;
+    for (const k in MAC){ const v=S.get('macro.'+k); A[k]=k[0]==='b'?(v?1:0):(+v||0); }
     for (let i=0;i<N;i++){ const g=S.get('mod.g'+(i+1))||DEF; if (st[i].type!==g.type){ st[i]=fresh(); st[i].type=g.type; } const v=clamp(run(g, st[i], A, dt, rnd, i)); out[i]=v; A['m'+(i+1)]=v; }
-    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; }
+    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; for (const k in MAC) F[k]=A[k]; }
     links(A);
     if (!off){ hi=(hi+1)%64; for (let i=0;i<N;i++) hist[i][hi]=out[i]; }
   }
   EM.loop.add('mod', step, {phase:14});
 
-  return { N, ratioLabel, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
+  return { N, ratioLabel, MAC, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
     reset(){ st=Array.from({length:N},fresh); out.fill(0); },
     link(key, l){ const L=Object.assign({}, S.raw('mod.links')); if (l) L[key]=l; else delete L[key]; S.set('mod.links', L); },
     linked:key=>(S.raw('mod.links')||{})[key] };
@@ -522,7 +540,7 @@ EM.audio = (function(){
     n.pan=c.createStereoPanner(); n.fad=G(1); n.gate=G(1); n.out=G(1);
     n.mg.connect(n.pan); n.pan.connect(n.fad); n.fad.connect(n.gate);
     if (isMaster){ n.lim=c.createDynamicsCompressor(); n.lim.threshold.value=-1.5; n.lim.knee.value=0; n.lim.ratio.value=20; n.lim.attack.value=.002; n.lim.release.value=.12;
-      n.gate.connect(n.lim); n.lim.connect(n.out); } else n.gate.connect(n.out);
+      n.gate.connect(n.lim); n.lim.connect(n.out); } else { n.duck=G(1); n.gate.connect(n.duck); n.duck.connect(n.out); }   // duck: the sidechain tool
     return n;
   }
   function sig(k){ if (k==='none') return 0; const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A), F=EM.synth&&EM.synth.F;
@@ -1407,7 +1425,7 @@ EM.pipeline = (function(){
     if (EM.warp) out=EM.warp.apply(out, I, now, 'post');
     if (EM.colour) out=EM.colour.apply(out, I, now, 'post'); // keys & colour on top
     if (EM.keyer) out=EM.keyer.apply(out, I, now, 'post');  // shape & key on top
-    return {tex:out, gain};
+    return {tex:out, gain:gain*(EM.duck?EM.duck.pic:1)};   // the sidechain can dip the picture
   }
   return { init, resize, compute, render, val, RING,
     cutHappened(now){ lastCutAt=now; }, get size(){ return [W,H]; },
@@ -5219,7 +5237,7 @@ EM.fe = (function(){
   const LENS={'0.5':'½ bar','1':'1 bar','2':'2 bars','4':'4 bars','8':'8 bars','16':'16 bars'};
   const MODES={fwd:'Forward',pp:'Ping-pong',rnd:'Random',drunk:'Drunk (±1)',xy:'Cartesian (4×4: X every step, Y when X wraps)'};
   const ENDS={loop:'Loop',stop:'Stop at the end',hold:'Hold the last step'};
-  const TYPES={scene:'Recall a scene',on:'Switch on',off:'Switch off',tog:'Flip on / off',press:'Press a button',set:'Move a slider'};
+  const TYPES={scene:'Recall a scene',patch:'Load a device patch',on:'Switch on',off:'Switch off',tog:'Flip on / off',press:'Press a button',set:'Move a slider'};
   const blank=()=>({len:'2',prob:1,moves:[]});
   S.define('fe.steps', Array.from({length:8},blank), {label:'Final edit steps'});
   S.define('fe.n', 8, {min:1,max:MAX,step:1,label:'Steps'});
@@ -5234,8 +5252,8 @@ EM.fe = (function(){
   const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx)|^random-(looks|modules|mapping)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
-    [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console/,'console']];
-  function groupOf(mv){ if (mv.t==='scene') return 'scenes'; const k=mv.k||''; for (const [re,g] of RULES) if (re.test(k)) return g; return null; }
+    [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
+  function groupOf(mv){ if (mv.t==='scene') return 'scenes'; if (mv.t==='patch'){ const p=EM.patches&&EM.patches.firstPath(mv.k); return p?groupOf({t:'set',k:p}):null; } const k=mv.k||''; for (const [re,g] of RULES) if (re.test(k)) return g; return null; }
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
 
   /* what can be switched on and off: [path(#key), label] */
@@ -5247,7 +5265,7 @@ EM.fe = (function(){
     return L.filter(([p])=>p==='loop'||S.meta(p.split('#')[0])); }
   const label=(el,fallback)=>{ if (!el) return fallback; const sec=el.closest('[data-sec]'), h=sec&&sec.querySelector('h2'), lab=el.closest('.ctl')&&el.closest('.ctl').querySelector('.lab');
     const t=(lab&&lab.textContent.trim())||el.getAttribute('title')||el.textContent.trim()||fallback; return (h&&h.textContent!==t?h.textContent+' · ':'')+t; };
-  const SKIP=new Set(['loop-go','tap','flash','random-type','fe-play','fe-compose','fe-step','fe-vary']);
+  const SKIP=new Set(['loop-go','tap','flash','random-type','random-combi','fe-play','fe-compose','fe-step','fe-vary']);
   function buttons(){ const seen=new Set(), L=[]; for (const b of document.querySelectorAll('[data-learn]')){ const k=b.dataset.learn; if (SKIP.has(k)||seen.has(k)||b.closest('[data-sec="fe"]')) continue; seen.add(k); L.push([k,label(b,k)]); } return L; }
   function sliders(){ const seen=new Set(), L=[]; for (const i of document.querySelectorAll('input[type=range][data-path]')){ const p=i.dataset.path; if (seen.has(p)||p.startsWith('fe.')||p.startsWith('mod.links')||i.closest('#modpop')) continue; seen.add(p);
       L.push([p,label(i,p),+i.min,+i.max,+i.step||.01]); } return L; }
@@ -5280,6 +5298,7 @@ EM.fe = (function(){
     ev.dispatchEvent(new CustomEvent('step',{detail:k})); }
   function run(mv, now, force){ if (!force && skipped(mv)) return; try {
     if (mv.t==='scene') EM.scenes.recall(mv.k);
+    else if (mv.t==='patch'){ const [sec,nm]=String(mv.k).split('::'); if (EM.patches) EM.patches.load(sec,nm); }
     else if (mv.t==='on') power(mv.k,true); else if (mv.t==='off') power(mv.k,false); else if (mv.t==='tog') power(mv.k,!isOn(mv.k));
     else if (mv.t==='press') press(mv.k);
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
@@ -7352,6 +7371,48 @@ registerProcessor('em-spec', EmSpec);`;
   return { ensure, randomize, PH, get bins(){ return bins; }, get node(){ return node; }, get strip(){ return strip; } };
 })();
 
+/* ---- audio/duck.js ---- */
+/* Electric Mountain · audio/duck.js — the sidechain tool (after Reason's Sidechain Tool): a signal, usually the
+   kick or the beat, ducks the channels you pick and can dip the picture with it, then lets them swell back.
+   Each channel strip has a 'duck' gain after its mute; the picture dip multiplies the output brightness.
+   Runs per frame from the analysis, so renders duck exactly the same. State duck.*. */
+EM.duck = (function(){
+  const S=EM.state;
+  S.define('duck.on',false,{label:'Sidechain on'}); S.define('duck.src','beat',{label:'Ducked by'});
+  S.define('duck.amt',.6,{min:0,max:1,step:.01,label:'Depth'}); S.define('duck.rel',.35,{min:0,max:1,step:.01,label:'Release'});
+  S.define('duck.pic',0,{min:0,max:1,step:.01,label:'Picture dip'}); S.define('duck.chs',[],{label:'Ducked channels'});
+  let env=0, armed=true; const api={ pic:1, get env(){ return env; } };
+  const relS=v=>.04*Math.pow(20,v);   // 40 ms … 800 ms
+  function step(now, dt){
+    const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A), on=S.get('duck.on');
+    const v=on&&A?Math.max(0,Math.min(1,+A[S.get('duck.src')]||0)):0;
+    env=Math.max(v, env*Math.exp(-dt/relS(S.get('duck.rel'))));
+    const g=1-S.get('duck.amt')*env, chs=S.get('duck.chs')||[], AU=EM.audio, ctx=AU.ctx;
+    if (ctx) for (const [id,st] of AU.strips){ const n=st.n||st.nodes||st; const d=n&&n.duck; if (!d) continue; const want=on&&chs.includes(id)?g:1;
+      if (Math.abs(d.gain.value-want)>.002) d.gain.setTargetAtTime(want, ctx.currentTime, .006); }
+    api.pic=on?1-S.get('duck.pic')*env:1;
+  }
+  EM.loop.add('duck', step, {phase:31});
+  /* 🎲: ducks the music-bed channels by the kick or the beat, sometimes the picture too */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  api.randomize=function(){ const ids=[...EM.audio.strips.keys()].filter(id=>id!=='master'), src=pick(['beat','sKick','sKick','onset','bass']);
+    const keep=ids.filter(id=>!/^cart|track$/.test(id)||Math.random()<.3).filter(()=>Math.random()<.7);
+    S.set('duck.chs', keep.length?keep:ids.slice(0,2)); S.set('duck.src',src); S.set('duck.amt',R(.35,.85)); S.set('duck.rel',R(.15,.6)); S.set('duck.pic',Math.random()<.5?0:R(.15,.6)); S.set('duck.on',true); };
+  /* panel: on the Mix tab after the console */
+  api.build=function(pane){
+    const {h,slider,select,toggle,button,section,row,grid}=EM.ui; const chips=h('div',{class:'duckchs'}), meter=h('i',{class:'duckmeter'}); let ids='';
+    const fill=()=>{ const L=[...EM.audio.strips.values()].filter(st=>st.id!=='master'); const k=L.map(st=>st.id).join(); if (k===ids) return; ids=k;
+      chips.replaceChildren(h('span',{class:'lab'},'Channels it ducks'), ...L.map(st=>{ const b=h('button',{type:'button',class:'tog','data-duck':st.id},st.label);
+        const sync=()=>b.setAttribute('aria-pressed',(S.get('duck.chs')||[]).includes(st.id)?'true':'false'); sync(); S.on('duck.chs',sync);
+        b.onclick=()=>{ const a=(S.get('duck.chs')||[]).slice(), i=a.indexOf(st.id); if (i<0) a.push(st.id); else a.splice(i,1); S.set('duck.chs',a); }; return b; })); };
+    const root=section('Sidechain',{color:'grn',key:'duck',sub:'A signal, usually the kick or the beat, pushes the channels you pick down and lets them swell back, the pumping sound of dance music. Picture dip makes the picture breathe with it.'},
+      row(toggle('duck.on',{label:'On'}), button('🎲 Randomize',()=>api.randomize(),{learn:'random-duck',title:'Picks channels, a trigger and a depth, and switches it on'}), meter),
+      grid(select('duck.src',{options:()=>EM.mod.options()}), slider('duck.amt'), slider('duck.rel'), slider('duck.pic')), chips);
+    fill(); EM.loop.add('ui-duck',()=>{ if (!root.isConnected||root.closest('[hidden]')) return; fill(); meter.style.width=Math.round(env*120)+'px'; },{phase:90,every:4});
+    const con=pane.querySelector('[data-sec="console"]'); if (con) con.after(root); else pane.append(root); return root; };
+  return api;
+})();
+
 /* ---- ui/visuals.js ---- */
 /* Electric Mountain next · ui/visuals.js — the Visuals tab */
 EM.uiVisuals = function(root){
@@ -7912,6 +7973,127 @@ EM.dice = (function(){
   return Object.assign(D,{ mount, TITLES });
 })();
 
+/* ---- ui/combi.js ---- */
+/* Electric Mountain · ui/combi.js — the Combinator (after Reason's): 8 macro knobs and 4 buttons, each driving
+   any number of controls across the rig, sound and picture, each with its own range. Under the hood a knob is a
+   signal (k1…k8, b1…b4) and each target is a mod link with an absolute range (lo → hi), so it works in scenes,
+   renders, MIDI learn and Final edit like any other control. Combis (the knob setup) are saved in this browser. */
+EM.combi = (function(){
+  const S=EM.state, KEY='em2-combis';
+  for (let i=1;i<=8;i++) S.define('macro.k'+i, 0, {min:0,max:1,step:.001,label:'Knob '+i});
+  for (let i=1;i<=4;i++) S.define('macro.b'+i, false, {label:'Button '+i});
+  S.define('macro.names', {}, {label:'Combinator names'});
+  const SRC=[...Array.from({length:8},(_,i)=>'k'+(i+1)), ...Array.from({length:4},(_,i)=>'b'+(i+1))];
+  const nameOf=k=>(S.get('macro.names')||{})[k]||(k[0]==='k'?'Knob ':'Button ')+k.slice(1);
+  const links=()=>S.raw('mod.links')||{};
+  const targetsOf=src=>Object.entries(links()).filter(([,l])=>l&&l.src===src);
+  function ctlFor(path){ try { return document.querySelector(`input[type=range][data-path="${path}"]`)||document.querySelector(`button.tog[data-path="${path}"]`); } catch(e){ return null; } }
+  function label(path){ const el=ctlFor(path); if (!el) return path; const lab=el.closest('.ctl')&&el.closest('.ctl').querySelector('.lab'); const t=(lab&&lab.textContent.trim())||el.textContent.trim()||el.getAttribute('aria-label')||path;
+    const sec=el.closest('[data-sec]'), h=sec&&sec.querySelector('h2'); return (h&&h.textContent!==t?h.textContent+' · ':'')+t; }
+  const read=k=>{ const i=k.indexOf('#'); if (i<0) return S.raw(k); const o=S.raw(k.slice(0,i)); return o&&o[k.slice(i+1)]; };
+  /* add a control to a macro: a slider sweeps from where it is now towards the far end; a switch flips */
+  function assign(src, el){
+    const path=el.dataset.path; if (!path||path.startsWith('macro.')||path.startsWith('mod.links')) return false;
+    const L=Object.assign({},links());
+    if (el.matches('button.tog')){ const cur=!!read(path); L[path]={src, bool:true, lo:cur, hi:!cur}; }
+    else { const mn=+el.min, mx=+el.max, st=+el.step||.01, cur=+read(path); const far=(cur-mn)<(mx-mn)/2?mx:mn; L[path]={src, lo:cur, hi:+(cur+(far-cur)*.8).toFixed(4), min:mn, max:mx, step:st}; }
+    S.set('mod.links',L); return true; }
+  function unassign(path){ const L=Object.assign({},links()); delete L[path]; S.set('mod.links',L); }
+  function clearAll(){ const L=Object.assign({},links()); for (const k in L) if (SRC.includes(L[k].src)) delete L[k]; S.set('mod.links',L); }
+
+  /* combis: the knob setup (names, targets, knob positions) */
+  let store=EM.store.get(KEY,[]);
+  function snapshot(){ const t={}; for (const [p,l] of Object.entries(links())) if (SRC.includes(l.src)) t[p]=l; const v={}; for (const k of SRC) v[k]=S.raw('macro.'+k); return {names:S.get('macro.names'), links:t, vals:v}; }
+  function save(name){ name=(name||'').trim(); if (!name) return; const i=store.findIndex(c=>c.name===name), c={name, ...snapshot()}; if (i>=0) store[i]=c; else store.push(c); EM.store.set(KEY,store); }
+  function load(name){ const c=store.find(x=>x.name===name); if (!c) return; clearAll(); S.set('mod.links',Object.assign({},links(),c.links)); S.set('macro.names',c.names||{});
+    for (const k of SRC) if (c.vals&&c.vals[k]!=null) S.set('macro.'+k,c.vals[k]); }
+  function del(name){ store=store.filter(c=>c.name!==name); EM.store.set(KEY,store); }
+
+  /* 🎲: a new combi: every knob gets 2–4 controls from all over the rig (sound and picture), every button a device switch */
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  const NAMES=['Heat','Drift','Bloom','Grit','Space','Fold','Shimmer','Pressure','Haze','Tilt','Swarm','Melt','Chaos','Depth','Spin','Rust'];
+  function randomize(){
+    clearAll(); const sl=[...document.querySelectorAll('input[type=range][data-path]')].filter(el=>{ const p=el.dataset.path; return p&&!/^(macro\.|mod\.|fe\.|mix\.ch\.|duck\.|vis\.master|rnd\.|ui\.|smp\.)/.test(p)&&!el.closest('#modpop')&&el.closest('.pane'); });
+    const tg=['gran.on','wcv.on','spec.on','spec.freeze','gran.freeze','space.echo.on','space.tex.on','vis.warp#on','vis.col#on','vis.key#on','vis.fx.vfb#on','vis.fx.echo#on'].map(p=>ctlFor(p)).filter(Boolean);
+    const names={}, used=new Set(), nm=[...NAMES].sort(()=>Math.random()-.5);
+    for (let i=1;i<=8;i++){ const k='k'+i; names[k]=nm[i-1]; const n=2+Math.floor(Math.random()*3);
+      for (let j=0;j<n;j++){ const el=pick(sl); if (!el||used.has(el.dataset.path)) continue; used.add(el.dataset.path); assign(k,el); } S.set('macro.'+k,0); }
+    for (let i=1;i<=4;i++){ const k='b'+i, el=pick(tg); if (!el||used.has(el.dataset.path)) continue; used.add(el.dataset.path); assign(k,el); names[k]=(el.textContent.trim()||'Switch').replace(/ on$/i,''); S.set('macro.'+k,false); }
+    S.set('macro.names',names); }
+
+  /* ---- the panel ---- */
+  const {h,slider,toggle,button,section,row,grid,toast}=EM.ui; let root=null, assigning=null, cards={};
+  function setAssign(src){ assigning=src; document.body.classList.toggle('combi-assign',!!src); for (const k in cards) cards[k].ab.classList.toggle('on',k===src); for (const k in cards) cards[k].ab.textContent=k===src?'Done':'Assign';
+    if (src) toast('Tap sliders or switches anywhere in the rig to add them to '+nameOf(src)+'. Press Done when finished.',5000); }
+  document.addEventListener('pointerdown',e=>{ if (!assigning) return; const el=e.target.closest('input[type=range][data-path],button.tog[data-path]'); if (!el||el.closest('[data-sec="combi"]')) return;
+    e.preventDefault(); e.stopPropagation(); if (assign(assigning,el)){ toast(label(el.dataset.path)+' → '+nameOf(assigning)); renderCard(assigning); } },true);
+  document.addEventListener('click',e=>{ if (assigning && e.target.closest('input[type=range][data-path],button.tog[data-path]') && !e.target.closest('[data-sec="combi"]')){ e.preventDefault(); e.stopPropagation(); } },true);
+  document.addEventListener('keydown',e=>{ if (assigning && e.key==='Escape') setAssign(null); });
+  function renderCard(k){ const c=cards[k]; if (!c) return; const T=targetsOf(k);
+    c.list.replaceChildren(...(T.length?T.map(([p,l])=>{ const el=ctlFor(p);
+      if (l.bool){ const t=h('button',{type:'button',class:'tog','aria-pressed':l.hi?'true':'false',title:'What it does when the '+(k[0]==='k'?'knob is past half':'button is lit')},l.hi?'switches on':'switches off');
+        t.onclick=()=>{ const L=Object.assign({},links()); L[p]=Object.assign({},L[p],{hi:!l.hi,lo:!!l.hi}); S.set('mod.links',L); renderCard(k); };
+        return h('div',{class:'cbt'}, h('span',{class:'cbn'},label(p)), t, button('×',()=>{ unassign(p); renderCard(k); },{title:'Remove'})); }
+      const mn=l.min??(el?+el.min:0), mx=l.max??(el?+el.max:1), st=l.step??(el?+el.step:.01);
+      const r=(key)=>{ const i=h('input',{type:'range',min:mn,max:mx,step:st,value:l[key],'aria-label':(key==='lo'?'From':'To')+' '+label(p)}); i.oninput=()=>{ const L=Object.assign({},links()); L[p]=Object.assign({},L[p],{[key]:+i.value}); S.set('mod.links',L,'ui'); }; return h('label',{class:'cbr'},h('small',{},key==='lo'?'from':'to'),i); };
+      return h('div',{class:'cbt'}, h('span',{class:'cbn'},label(p)), r('lo'), r('hi'), button('×',()=>{ unassign(p); renderCard(k); },{title:'Remove'})); })
+      :[h('p',{class:'sub'},'Nothing yet. Press Assign, then tap controls anywhere.')])); }
+  function card(k){ const isK=k[0]==='k';
+    const nm=h('input',{type:'text',value:nameOf(k),'aria-label':'Name of '+k,class:'cbname'}); nm.oninput=()=>S.set('macro.names',Object.assign({},S.get('macro.names'),{[k]:nm.value}));
+    const ctl=isK?slider('macro.'+k,{label:'Amount'}):toggle('macro.'+k,{label:'On'});
+    const ab=button('Assign',()=>setAssign(assigning===k?null:k),{title:'Then tap sliders or switches anywhere to add them'});
+    const list=h('div',{class:'cblist'});
+    const el=h('div',{class:'cbcard'+(isK?'':' btn'),'data-macro':k}, h('div',{class:'cbhead'},nm,ab), ctl, list);
+    cards[k]={el,ab,list,nm}; renderCard(k); return el; }
+  function refresh(){ for (const k in cards){ cards[k].nm.value=nameOf(k); renderCard(k); } fillSel(); }
+  let sel=null; function fillSel(){ if (!sel) return; sel.replaceChildren(h('option',{value:''},'Combis…'), ...store.map(c=>h('option',{},c.name))); }
+  function build(pane){
+    sel=h('select',{'aria-label':'Saved combis'}); fillSel(); sel.onchange=()=>{ if (sel.value){ load(sel.value); refresh(); toast('Loaded '+sel.value); } sel.value=''; };
+    const nameIn=h('input',{type:'text',placeholder:'Combi name','aria-label':'Combi name'});
+    root=section('Combinator',{color:'yel',key:'combi',sub:'Eight knobs and four buttons, each driving as many controls as you like, anywhere in the rig, each over its own range: one knob can open the filter, twist the warp and push the feedback together. Knobs can be MIDI-learned, moved by Final edit, or follow a modulator with Assign mod.'},
+      row(button('🎲 Randomize',()=>{ randomize(); refresh(); toast('New combi: every knob drives a few controls from all over the rig'); },{learn:'random-combi',title:'Every knob gets a few controls from all over the rig, every button a device switch'}),
+        sel, nameIn, button('Save',()=>{ save(nameIn.value||'My combi'); fillSel(); toast('Combi saved'); }), button('Delete',()=>{ const n=nameIn.value.trim(); if (n){ del(n); fillSel(); } },{title:'Delete the combi named in the box'}),
+        button('Clear',()=>{ clearAll(); S.set('macro.names',{}); refresh(); },{title:'Remove every knob and button assignment'})),
+      h('div',{class:'cbgrid'}, ...SRC.filter(k=>k[0]==='k').map(card)), h('div',{class:'cbgrid btns'}, ...SRC.filter(k=>k[0]==='b').map(card)));
+    S.on('mod.links',(v,p,s)=>{ if (s!=='ui') for (const k in cards) renderCard(k); });
+    pane.prepend(root); setTimeout(refresh,500); return root; }
+  return { build, assign, unassign, clearAll, randomize, save, load, del, targetsOf, nameOf, SRC, get store(){ return store; } };
+})();
+
+/* ---- ui/patches.js ---- */
+/* Electric Mountain · ui/patches.js — device patches (like Reason's patch browser): every section gets a
+   Patches menu to save its own settings under a name and load them back, without touching the rest of the rig.
+   A patch holds the settings behind that section's controls (not loaded clips or reels). Kept in this browser;
+   Final edit can load them as a move. */
+EM.patches = (function(){
+  const S=EM.state, KEY='em2-patches'; let store=EM.store.get(KEY,{});
+  const SKIP=new Set(['perform','record','combi','modlinks','fe']);
+  const EXTRA={fe:['fe.steps','fe.skip'], console:['mix.auto']};
+  function paths(sec){ const el=document.querySelector(`[data-sec="${sec}"]`); if (!el) return [];
+    const set=new Set(); for (const c of el.querySelectorAll('[data-path]')){ const p=c.dataset.path.split('#')[0]; if (S.meta(p) && !p.startsWith('mod.links') && !p.startsWith('macro.')) set.add(p); }
+    for (const p of EXTRA[sec]||[]) if (S.meta(p)) set.add(p); return [...set]; }
+  function save(sec, name){ name=(name||'').trim(); if (!name) return false; const snap={}; for (const p of paths(sec)) snap[p]=structuredClone(S.raw(p));
+    (store[sec]=store[sec]||{})[name]=snap; EM.store.set(KEY,store); return true; }
+  function load(sec, name){ const snap=store[sec]&&store[sec][name]; if (!snap) return false; S.apply(structuredClone(snap),'patch'); if (sec==='console'&&EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); return true; }
+  function del(sec, name){ if (store[sec]){ delete store[sec][name]; EM.store.set(KEY,store); } }
+  const list=()=>Object.entries(store).flatMap(([sec,o])=>Object.keys(o).map(n=>[sec+'::'+n, sec, n]));
+  const firstPath=id=>{ const [sec,n]=id.split('::'); const s=store[sec]&&store[sec][n]; return s?Object.keys(s)[0]:null; };
+  function bar(sec){
+    const {h,toast}=EM.ui, s=h('select',{class:'patchsel','aria-label':'Patches','data-patches':sec});
+    const fill=()=>s.replaceChildren(h('option',{value:''},'Patches…'), ...Object.keys(store[sec]||{}).map(n=>h('option',{value:'l:'+n},'▸ '+n)),
+      h('option',{value:'save'},'＋ Save these settings as…'), ...(Object.keys(store[sec]||{}).length?[h('option',{value:'del'},'Delete a patch…')]:[]));
+    fill(); s.onfocus=fill;
+    s.onchange=()=>{ const v=s.value; s.value='';
+      if (v.startsWith('l:')){ load(sec,v.slice(2)); toast('Loaded patch '+v.slice(2)); }
+      else if (v==='save'){ const n=prompt('Name this patch'); if (n && save(sec,n)){ toast('Saved patch '+n); fill(); } }
+      else if (v==='del'){ const names=Object.keys(store[sec]||{}); const n=prompt('Delete which patch?\n'+names.join('\n'), names[names.length-1]||''); if (n && store[sec] && store[sec][n]){ del(sec,n); toast('Deleted '+n); fill(); } } };
+    return s; }
+  function mount(){ for (const sec of document.querySelectorAll('section.sec[data-sec]')){ const k=sec.dataset.sec; if (SKIP.has(k)||sec.querySelector(':scope [data-patches]')||!paths(k).length) continue;
+      const dice=sec.querySelector('[data-learn^="random-"]'), host=dice?dice.parentElement:null, b=bar(k);
+      if (host && host.classList.contains('row')) host.append(b); else { const sub=sec.querySelector(':scope > p.sub'), h2=sec.querySelector(':scope > h2'); (sub||h2).after(EM.ui.row(b)); } } }
+  return { save, load, del, list, paths, mount, firstPath, get store(){ return store; } };
+})();
+
 /* ---- ui/fe.js ---- */
 /* Electric Mountain · ui/fe.js — the Final edit panel, at the top of the Mix tab: transport, dice, step pads,
    and an editor for the moves of the selected step. */
@@ -7920,7 +8102,7 @@ EM.uiFe = (function(){
   let sel=0, pads=null, ed=null, root=null, playB=null;
   const LENS=F.LENS;
   function opt(list, cur){ return list.map(([v,t])=>h('option',{value:v,selected:v===cur?'':null},t)); }
-  function targets(t){ return t==='scene'?F.scenes():t==='press'?F.buttons():t==='set'?F.sliders():F.devices(); }
+  function targets(t){ return t==='patch'?(EM.patches?EM.patches.list().map(([id,sec,n])=>[id,n+' ('+((document.querySelector(`[data-sec="${sec}"] h2`)||{}).textContent||sec)+')']):[]):t==='scene'?F.scenes():t==='press'?F.buttons():t==='set'?F.sliders():F.devices(); }
   function renderPads(){ const N=Math.max(1,S.get('fe.n')|0), st=S.get('fe.steps');
     pads.replaceChildren(...Array.from({length:N},(_,i)=>{ const s=st[i]||F.blank();
       const b=h('button',{type:'button',class:'fepad'+(i===sel?' sel':'')+(i===F.idx?' now':''),'data-step':i,title:'Step '+(i+1)},
@@ -8301,9 +8483,13 @@ EM.tour = (function(){
       {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
-      {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings.</p>`},
+      {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings, and a <em>Patches</em> menu that saves that section's settings under a name and loads them back without touching the rest of the rig (Final edit can load patches too).</p>`},
       {el:'[data-sec="modules"]',t:'Feedback and echo',b:`<p>Video feedback makes trails and tunnels; echo repeats earlier frames in time with the beat.</p>`},
       {el:'[data-sec="looks"]',t:'Looks',b:`<p>Lens, pixel drift, analog video and motion looks live in these folds.</p>`}]},
+    combi:{name:'Combinator',sub:'One knob, many controls, sound and picture',steps:[
+      {el:'[data-sec="combi"]',t:'Combinator',b:`<p>Eight knobs and four buttons on the Mod tab. Each one drives as many controls as you like, anywhere in the rig, over its own range, so one knob can open the filter, twist the warp and push the feedback together.</p>`},
+      {el:'[data-macro="k1"]',t:'Assign',b:`<p>Press <em>Assign</em>, then ${tap.toLowerCase()} sliders or switches on any tab (they get a yellow outline). Each one is added with a <em>from</em> and <em>to</em> value: the knob sweeps between them. A switch flips when the knob passes half or the button lights. Rename the knob in its box.</p>`},
+      {el:'[data-learn="random-combi"]',t:'Randomize and save',b:`<p>🎲 gives every knob a few controls from all over the rig and every button a device switch. Save a setup as a <em>combi</em> and load it back from the menu. Knobs can be MIDI-learned, moved by Final edit, or follow a modulator with <em>Assign mod</em>. A control a knob drives leaves any other mod link it had.</p>`}]},
     fe:{name:'Final edit',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Final edit',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
       {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
@@ -8315,6 +8501,7 @@ EM.tour = (function(){
     console:{name:'Console',sub:'Mix every sound',steps:[
       {el:'[data-sec="console"] .strips',t:'Audio console',b:`<p>Every sound has a strip: track, mic, each synth voice, each sampler slot, and the master with a limiter. Fader, pan, width, mute and solo.</p>`},
       {el:'[data-sec="console"] .strips',t:'EQ and automation',b:`<p>${tap} a strip name for its 4-band EQ and automation: any setting can follow a sound, picture or modulator signal. Faders, pan and width also take <em>Assign mod</em>.</p>`},
+      {el:'[data-sec="duck"]',t:'Sidechain',b:`<p>A signal, usually the kick or the beat, pushes the channels you pick down and lets them swell back: the pump of dance music. <em>Picture dip</em> makes the picture breathe with it. Renders duck exactly the same.</p>`},
       {el:'[data-path="scenes.withMix"]',t:'Mix in scenes',b:`<p>Switch on to save and recall the console with scenes.</p>`}]},
     mixer:{name:'Video mixer',sub:'A/B buses, T-bar, transitions',steps:[
       {el:'[data-path="vx.on"]',t:'Video mixer',b:`<p>Bus <em>A</em> is on screen, bus <em>B</em> waits. Sources: the visuals, the synth's picture, a camera or a loaded clip.</p>`},
@@ -8334,7 +8521,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','spec','space','visuals','key','warp','colour','fstore','mod','fe','console','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','wcv','spec','space','visuals','key','warp','colour','fstore','mod','combi','fe','console','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -8488,7 +8675,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.uiSpace.build(EM.uiSpec.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>EM.dice.mount(),400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.uiSpace.build(EM.uiSpec.build(EM.uiVoice.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
