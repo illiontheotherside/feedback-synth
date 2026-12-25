@@ -348,6 +348,16 @@ body.rack-flipped{overflow:hidden}
 .gstep{min-width:0!important;min-height:22px!important;padding:0!important;border-radius:2px;background:#0b0b0a!important;box-shadow:inset 0 1px 2px #000}
 .gstep.bar{box-shadow:inset 0 1px 2px #000,inset 2px 0 0 #ffffff22}
 .gstep.on{background:radial-gradient(circle at 50% 40%,#ffd08a,#ff8a1e 75%)!important}
+
+/* Keys */
+.keybed{--kw:calc(100% / var(--n));position:relative;height:120px;margin:8px 0;touch-action:none;user-select:none;-webkit-user-select:none;background:#0b0b0a;border-radius:4px;padding:0;overflow:hidden;box-shadow:inset 0 0 0 1px #0008}
+.keybed .kb{position:absolute;top:0;box-sizing:border-box;border-radius:0 0 4px 4px}
+.keybed .kb.wht{width:var(--kw);height:100%;background:linear-gradient(#e9e2cf,#d8cfb6);border:1px solid #0007;z-index:1}
+.keybed .kb.blk{width:calc(var(--kw)*.6);height:62%;background:linear-gradient(#2a2826,#121110);border:1px solid #000;z-index:2;box-shadow:0 2px 3px #0008}
+.keybed .kb.on.wht{background:linear-gradient(#ffcf6a,#f0a73a)}.keybed .kb.on.blk{background:linear-gradient(#c47a1c,#7a4a10)}
+.keybed .kb span{position:absolute;bottom:4px;left:0;right:0;text-align:center;font:600 10px var(--mono,monospace);color:#5a5244}
+.kboct{font:600 12px var(--mono,monospace);min-width:2.4em;text-align:center;display:inline-block}
+@media (max-width:700px){.keybed{height:100px}}
 </style></head>
 <body>
 <script>
@@ -5376,9 +5386,9 @@ EM.fe = (function(){
   S.define('fe.withLoop',false,{label:'Starts with the loop'});
   S.define('fe.skip',[],{label:'Leave alone'});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -5386,7 +5396,7 @@ EM.fe = (function(){
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
 
   /* what can be switched on and off: [path(#key), label] */
-  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],
+  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],
     ['spec.on','Spectral'],['spec.freeze','Spectral freeze'],['space.flt.on','Spread filter'],['space.echo.on','Tape echo'],['space.tex.on','Texturizer']];
     for (let i=1;i<=4;i++) L.push(['seq.s'+i+'.on','Sequencer '+i]);
     for (let i=1;i<=6;i++) L.push(['smp.s'+i+'#mute','Sampler '+i+' mute']);
@@ -5433,7 +5443,7 @@ EM.fe = (function(){
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
-  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
+  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
     const opts=on.map(k=>dice[k]).filter(Boolean).concat(['cut-main','cut-ovl']).filter(k=>!skipped({t:'press',k})); if (opts.length) press(opts[Math.floor(rnd()*opts.length)]); }
   function tick(now){
     if (!playing) return; if (EM.audio.isOffline && !(EM.offline&&EM.offline.on)) return;   // between the render's setup and its first frame
@@ -5472,7 +5482,7 @@ EM.fe = (function(){
     S.set('fe.steps',a.concat(steps().slice(n()))); }
   /* Compose: a whole piece shaped like a set: intro, build, peak, break, build again, finale, outro */
   function compose(){
-    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
+    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
         ...[1,2,3,4].map(i=>['seq.s'+i+'.on','random-cart-'+i])].filter(([k])=>S.meta(k.split('#')[0]));
     const VIS=[['vis.warp#on','random-warp'],['vis.col#on','random-colour'],['vis.key#on','random-key'],['vis.fs#on','random-fs'],['vis.fx.vfb#on','random-modules']].filter(([k])=>S.meta(k.split('#')[0]));
     const sh=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(x=>x[1]), snd=sh(SND), vis=sh(VIS);
@@ -6599,7 +6609,7 @@ EM.synthLoop = (function(){
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
   const S2=k=>EM.state.get(k);
-  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -7164,7 +7174,7 @@ EM.cart = (function(){
   const GROOVE=[5,0,4,0, 6,0,4,1, 5,0,5,0, 6,0,8,0];
   const START=[0,2,4,7, 3,5,4,2, 0,7,6,4, 2,4,1,0].map((n,i)=>({n, g:![5,10,14].includes(i), m:+((i%4)/3).toFixed(2), d:GROOVE[i]}));
   const DIRS={fwd:'Forward',back:'Back',pp:'Ping-pong',rnd:'Random'};
-  const TARGETS={own:'Its own voice',drums:'Synth: drums',lead:'Synth: score lead',pad:'Synth: pad chords',voice:'West coast voice'};
+  const TARGETS={own:'Its own voice',drums:'Synth: drums',lead:'Synth: score lead',pad:'Synth: pad chords',voice:'West coast voice',phys:'Physical voice'};
   const P=(i,p)=>'seq.s'+i+'.'+p;
   for (let i=1;i<=N;i++){ const D=(p,v,m)=>S.define(P(i,p),v,m);
     D('show',i===1,{label:'Show sequencer '+i}); D('on',false,{label:'Sequencer '+i+' on'}); D('steps',START,{label:'Sequencer '+i+' steps'});
@@ -7204,6 +7214,7 @@ EM.cart = (function(){
       if (tg==='lead'&&X){ X.lead(midiOf(s.n), .35+.65*lv, .08+dk*dk*1.6, tone); return; }
       if (tg==='pad'&&X){ X.pad(s.n+(+g('trans')||0)); return; }
       if (tg==='voice'&&EM.voice){ EM.voice.note(midiOf(s.n), .4+.6*lv*(.6+.4*(+s.m||0)), dk, tone); return; }
+      if (tg==='phys'&&EM.phys){ EM.phys.note(midiOf(s.n), .4+.6*lv*(.6+.4*(+s.m||0)), .08+dk*dk*1.6); return; }
       if (tg==='drums'&&X){ const d=s.d??0, v=(.45+.55*lv)*(.55+.45*(+s.m||0)); for (let k=0;k<8;k++) if (d&(1<<k)) X.drum(k, k===2||k===5?v*.8:v); return; }
       const v=voice(); if (!v) return; const c=A.ctx, t=c.currentTime+.005;
       if (v.o.type!==g('wave')) v.o.type=g('wave');
@@ -7244,7 +7255,7 @@ EM.cart = (function(){
       set('xsrc',pick(['cx','mx','m1','m3','bright','bass'])); set('ysrc',pick(['cy','my','m2','m4','hue','high']));
       set('wave',pick(['sawtooth','square','triangle','sine'])); set('oct',pick([-1,0,0,1])); set('cut',R(.25,.75)); set('res',R(0,.7));
       set('modcut',R(-.6,.8)); set('dec',R(.1,.6)); set('glide',Math.random()<.6?0:R(.1,.6)); set('prob',Math.random()<.6?1:R(.6,1)); set('level',R(.45,.75)); set('trans',0);
-      if (g('target')==='own'&&Math.random()<.4) set('target',pick(['drums','drums','lead','pad','voice']));
+      if (g('target')==='own'&&Math.random()<.4) set('target',pick(['drums','drums','lead','pad','voice','phys']));
       if (g('target')==='drums'){ set('xclk',pick(['0.25','0.25','0.5'])); if (g('mode')==='address'&&Math.random()<.6) set('mode','raster'); }
       set('show',true); set('on',true);
     }
@@ -7408,7 +7419,7 @@ EM.players = (function(){
   const CHORDS={triad:[0,2,4],seventh:[0,2,4,6],ninth:[0,2,4,6,8],sus2:[0,1,4],sus4:[0,3,4],power:[0,4,7],quartal:[0,3,6],cluster:[0,1,2]};
   const CNAMES={triad:'Triad',seventh:'7th',ninth:'9th',sus2:'Sus 2',sus4:'Sus 4',power:'Power (root + 5th)',quartal:'Fourths',cluster:'Cluster'};
   const PATS={up:'Up',down:'Down',updown:'Up and down',converge:'Outside in',pedal:'Root pedal',random:'Random',chord:'Chord (all together)'};
-  const TGTS={lead:'Synth lead',voice:'West coast voice'};
+  const TGTS={lead:'Synth lead',voice:'West coast voice',phys:'Physical voice'};
   // Beat map: two grooves per drum (straight, broken), 16 steps, 0-9 = how important the hit is
   // rows: kick, snare, hat, open hat, clap, shaker, perc 1, perc 2 (the drum kit's slots)
   const MAPS={ straight:['9002005070030040','0000900200109013','7363736373637363','0030004000300050','0000700000007000','5363536353635363','0000003000400030','0000000500000006'],
@@ -7442,6 +7453,7 @@ EM.players = (function(){
   function sound(n){ const A=EM.audio; if (!A.ctx||!A.playable()) return; const x=X();
     if (n.drum!=null){ if (x) x.drum(n.drum, Math.min(1,n.vel)); return; }
     const m=Math.max(24,Math.min(108,Math.round(n.midi))), dur=n.dur||.2, tone=+g('arp.tone');
+    if (g('arp.target')==='phys'&&EM.phys){ EM.phys.note(m, n.vel, Math.min(2,dur*1.2)); return; }
     if (g('arp.target')==='voice'&&EM.voice) EM.voice.note(m, n.vel, Math.min(1,dur*1.5), tone); else if (x) x.lead(m, n.vel, dur, tone); }
   /* every note goes through the random tool, then plays, then echoes */
   function out(n){
@@ -7507,13 +7519,169 @@ EM.players = (function(){
     bm(){ set('bm.x',R(.2,.85)); set('bm.y',Math.random()<.5?R(0,.35):R(.4,1)); set('bm.chaos',R(0,.35)); set('bm.swing',Math.random()<.5?0:R(.1,.5)); set('bm.fill',R(.1,.8)); set('bm.extra',Math.random()<.2?0:R(.2,.8)); set('bm.on',true); },
     arp(){ set('arp.prog',pick(Object.keys(PROGS).filter(k=>k!=='signal'||Math.random()<.4))); set('arp.chord',pick(Object.keys(CHORDS))); set('arp.pat',pick(Object.keys(PATS)));
       set('arp.rate',pick(['0.25','0.25','0.5','0.1667','0.3333','0.75'])); set('arp.bars',pick(['1','1','2','0.5','4'])); set('arp.oct',1+Math.floor(Math.random()*3)); set('arp.base',pick([-1,0,0,1]));
-      set('arp.gate',R(.15,.9)); set('arp.tone',R(.3,.85)); set('arp.target',Math.random()<.3?'voice':'lead'); set('arp.pad',Math.random()<.45); set('arp.src',pick(['m1','m2','bright','hue','bass']));
-      if (g('arp.target')==='voice') S.set('wcv.on',true); set('arp.on',true); },
+      set('arp.gate',R(.15,.9)); set('arp.tone',R(.3,.85)); set('arp.target',Math.random()<.3?pick(['voice','phys']):'lead'); set('arp.pad',Math.random()<.45); set('arp.src',pick(['m1','m2','bright','hue','bass']));
+      if (g('arp.target')==='voice') S.set('wcv.on',true); if (g('arp.target')==='phys') S.set('phys.on',true); set('arp.on',true); },
     echo(){ set('echo.n',1+Math.floor(Math.random()*5)); set('echo.time',pick(Object.keys(ETIMES))); set('echo.pitch',pick([0,0,0,12,-12,7,5,-5,2])); set('echo.fade',R(.15,.7)); set('echo.drums',Math.random()<.2); set('echo.on',true); },
     rt(){ set('rt.chance',R(.55,.95)); set('rt.vel',R(.1,.6)); set('rt.pitch',R(0,.4)); set('rt.range',1+Math.floor(Math.random()*4)); set('rt.drums',Math.random()<.6); set('rt.on',true); } };
   function randomize(){ rand.bm(); rand.arp(); if (Math.random()<.6) rand.echo(); else set('echo.on',false); if (Math.random()<.6) rand.rt(); else set('rt.on',false); }
   const anyOn=()=>g('bm.on')||g('arp.on');
   return { wants, playsVoice, randomize, rand, anyOn, groove, chordNotes, midiOf, st, MAPS, PROGS, CHORDS, get queue(){ return Q.length; } };
+})();
+
+/* ---- synth/phys.js ---- */
+/* Electric Mountain · synth/phys.js — the Physical voice (Sound tab, after the West coast voice).
+   Six voices of physical modelling on the audio thread:
+     pluck    a plucked string (a delay line that loses a little brightness on every trip)
+     bow      a bowed string (the bow sticks and slips against the string)
+     strike   a struck object: glass, metal bar, wood, skin, bell, bottle, plate or gong (a bank of ringing modes)
+     blow     a blown reed tube (breath against a reed at the end of a bore)
+   Rain scatters tiny re-strikes over each note, like grains hitting the object (a stochastic cloud).
+   Played by any signal, by a sequencer or the arp (their Plays menu: Physical voice), or by the Keys.
+   Strip 'phys' on the console. */
+EM.phys = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define('phys.'+p,v,m);
+  const MODELS={pluck:'Plucked string',bow:'Bowed string',strike:'Struck object',blow:'Blown reed'};
+  const MATS={glass:'Glass',metal:'Metal bar',wood:'Wood',skin:'Drum skin',bell:'Bell',bottle:'Bottle',plate:'Plate',gong:'Gong'};
+  D('on',false,{label:'Physical voice on'}); D('model','strike',{label:'Model',options:MODELS}); D('mat','glass',{label:'Object',options:MATS});
+  D('bright',.6,{min:0,max:1,step:.01,label:'Brightness'}); D('decay',.5,{min:0,max:1,step:.01,label:'Ring'});
+  D('damp',.3,{min:0,max:1,step:.01,label:'Damping'}); D('pos',.3,{min:.02,max:.5,step:.01,label:'Strike point'});
+  D('stretch',0,{min:0,max:1,step:.01,label:'Inharmonic'}); D('press',.5,{min:0,max:1,step:.01,label:'Pressure'});
+  D('noise',.2,{min:0,max:1,step:.01,label:'Breath / hair noise'}); D('rain',0,{min:0,max:1,step:.01,label:'Rain'});
+  D('trig','beat',{label:'Plays on'}); D('pitch','pHue',{label:'Notes from'});
+  D('range',.5,{min:0,max:1,step:.01,label:'Note range'}); D('oct',0,{min:-2,max:2,step:1,label:'Octave'});
+  D('spread',.4,{min:0,max:1,step:.01,label:'Stereo spread'}); D('level',.8,{min:0,max:1.5,step:.01,label:'Level'});
+
+  const SRC=`
+  const MODES={glass:[1,2.32,4.25,6.63,9.38,12.6,16.1,20],metal:[1,2.76,5.40,8.93,13.34,18.64,24.81,31.87],wood:[1,3.9,9.2,15.6,23.4,33,44,57],
+    skin:[1,1.59,2.14,2.30,2.65,2.92,3.16,3.50],bell:[.5,1,1.19,1.5,2,2.5,2.67,3.01],bottle:[1,3,5,7,9,11,13,15],plate:[1,1.62,2.18,2.67,3.31,3.98,4.45,5.12],gong:[1,1.47,2.09,2.56,2.93,3.61,4.12,4.8]};
+  const MDAMP={glass:.25,metal:.15,wood:2.2,skin:1.6,bell:.12,bottle:.5,plate:.35,gong:.1};
+  class EmPhys extends AudioWorkletProcessor{
+    constructor(){ super(); this.sr=sampleRate; this.v=[]; this.k=0;
+      for (let i=0;i<6;i++) this.v.push({on:0,m:0,f:220,buf:new Float32Array(4096),w:0,len:100,lp:0,env:0,gate:0,hold:0,rel:.1,vel:0,pan:0,
+        b1:new Float32Array(8),b2:new Float32Array(8),y1:new Float32Array(8),y2:new Float32Array(8),g:new Float32Array(8),nm:0,ex:0,exL:1,fb:.99,c:.5,rain:0,rainT:0,amp:0});
+      this.p={on:0,model:'strike',mat:'glass',bright:.6,decay:.5,damp:.3,pos:.3,stretch:0,press:.5,noise:.2,rain:0,spread:.4,level:.8};
+      this.port.onmessage=e=>{ const d=e.data; if (d.p) Object.assign(this.p,d.p); if (d.note!=null) this.note(d.note,d.vel||.8,d.dur); if (d.off!=null) this.off(d.off); if (d.ack) this.port.postMessage({ack:d.ack}); }; }
+    note(m,vel,dur){ const p=this.p, sr=this.sr; let v=this.v.find(x=>!x.on); if (!v){ v=this.v[this.k]; this.k=(this.k+1)%this.v.length; }
+      const f=440*Math.pow(2,(m-69)/12); v.on=1; v.m=m; v.f=f; v.vel=vel; v.pan=(Math.random()*2-1)*p.spread; v.gate=1; v.env=p.model==='bow'||p.model==='blow'?v.env:1;
+      const t60=.06+p.decay*p.decay*9, sus=p.model==='bow'||p.model==='blow';
+      v.hold=Math.round(sr*(dur!=null?dur:sus?.15+p.decay*1.4:t60)); v.rel=.03+p.decay*.5; v.amp=1;
+      v.rain=p.rain*p.rain*45; v.rainT=Math.round(sr*Math.min(6,t60*.8));
+      if (p.model==='strike'){ const R=MODES[p.mat]||MODES.glass, md=MDAMP[p.mat]||.3, st=1+p.stretch*.12; v.nm=0;
+        for (let k=0;k<8;k++){ const fk=f*Math.pow(R[k],st)*(1+(p.stretch*(Math.random()-.5)*.02)); if (fk>sr*.45) break;
+          const tk=t60/(1+k*md*(.3+p.damp*2)), r=Math.exp(-6.91/(tk*sr)), w=2*Math.PI*fk/sr;
+          v.b1[k]=2*r*Math.cos(w); v.b2[k]=-r*r; v.y1[k]=v.y2[k]=0; v.g[k]=(.35+.65*Math.abs(Math.sin(Math.PI*(k+1)*p.pos)))*Math.sin(w)*(1-p.damp*k/12)/(1+k*(1-p.bright)*.6); v.nm=k+1; }
+        v.exL=Math.max(1,Math.round(sr*(.0004+(1-p.bright)*.006))); v.ex=v.exL; }
+      else { const L=p.model==='blow'?sr/f*.5:sr/f; v.len=Math.min(4000,Math.max(2,L)); v.lp=0;
+        v.fb=Math.pow(.001,1/(f*t60)); v.c=.08+p.bright*.9;
+        if (p.model==='pluck'){ const n=Math.ceil(v.len), pk=Math.max(1,Math.round(n*p.pos)); let a=0; const tmp=new Float32Array(n);
+          for (let i=0;i<n;i++){ a+=((Math.random()*2-1)-a)*(.15+p.bright*.85); tmp[i]=a; }
+          for (let i=0;i<n;i++){ const x=tmp[i]-(i>=pk?tmp[i-pk]:0); v.buf[(v.w-n+i+4096)%4096]=x*vel; } }
+        else { v.fb=Math.min(.9995,v.fb); } } }
+    off(m){ for (const v of this.v) if (v.on&&v.gate&&Math.abs(v.m-m)<.01) v.hold=0; }
+    read(v,d){ let r=v.w-d; while (r<0) r+=4096; const i=r|0, fr=r-i; const a=v.buf[i], b=v.buf[(i+1)%4096]; return a+(b-a)*fr; }
+    process(_,out){ const L=out[0][0], R=out[0][1]||out[0][0], N=L.length, p=this.p, sr=this.sr; L.fill(0); if (R!==L) R.fill(0);
+      if (!p.on) return true;
+      const lvl=p.level*.5;
+      for (const v of this.v){ if (!v.on) continue; const gl=Math.sqrt(.5*(1-v.pan)), gr=Math.sqrt(.5*(1+v.pan)); let pkv=0;
+        const relK=Math.exp(-6.91/(v.rel*sr));
+        for (let i=0;i<N;i++){
+          if (v.gate){ if (v.hold>0) v.hold--; else v.gate=0; }
+          if (v.rainT>0){ v.rainT--; if (Math.random()<v.rain/sr){ if (p.model==='strike'){ v.exL=Math.max(1,Math.round(sr*(.0003+Math.random()*.002))); v.ex=v.exL; v.vel=Math.max(v.vel*.6, .1+Math.random()*.35); }
+              else { const n=Math.ceil(v.len), a=(Math.random()*.6+.2)*v.vel; for (let j=0;j<n;j+=1) v.buf[(v.w-j+4096)%4096]+=(Math.random()*2-1)*a*.5; } } }
+          let y=0;
+          if (p.model==='strike'){ let e=0; if (v.ex>0){ const ph=1-v.ex/v.exL; e=(1-Math.cos(6.2832*ph))*2/v.exL*v.vel*(1+(Math.random()-.5)*p.bright*.4); v.ex--; }
+            for (let k=0;k<v.nm;k++){ const yk=e*v.g[k]+v.b1[k]*v.y1[k]+v.b2[k]*v.y2[k]; v.y2[k]=v.y1[k]; v.y1[k]=yk; y+=yk; }
+            y*=1.25; }
+          else if (p.model==='pluck'){ const d=this.read(v,v.len); v.lp+=v.c*(d-v.lp); const o=v.lp*v.fb*(1-p.damp*.02); v.buf[v.w]=o; v.w=(v.w+1)%4096; y=d*5; }
+          else if (p.model==='bow'){ if (v.gate) v.env+=(1-v.env)*.002; else v.env*=relK;
+            const d=this.read(v,v.len); v.lp+=v.c*(d-v.lp); const s=v.lp*v.fb;
+            const vb=v.env*(.15+p.press*.5)*v.vel+(Math.random()-.5)*p.noise*.04*v.env, dv=vb-s, sl=3+(1-p.press)*6;
+            const fr=dv*Math.min(1,1/Math.pow(Math.abs(dv)*sl+.75,4))*.9;
+            v.buf[v.w]=s+fr; v.w=(v.w+1)%4096; y=s*4; }
+          else { if (v.gate) v.env+=(1-v.env)*.003; else v.env*=relK;   // blow: STK-style reed + bore
+            const br=v.env*(.55+p.press*.45)*v.vel*(1+(Math.random()*2-1)*p.noise*.25);
+            const d=this.read(v,v.len); v.lp+=v.c*(d-v.lp); const pd=-.95*v.lp*(.98+v.fb*.02)-br; let rt=.7-.3*pd; rt=rt>1?1:rt<-1?-1:rt;
+            v.buf[v.w]=br+pd*rt; v.w=(v.w+1)%4096; y=d*2.8; }
+          if (!v.gate&&(p.model==='pluck'||p.model==='strike')) v.amp*=relK;
+          y*=v.amp; const a=Math.abs(y); if (a>pkv) pkv=a;
+          L[i]+=y*gl*lvl; R[i]+=y*gr*lvl; }
+        if (pkv<1e-4 && !v.gate && v.rainT<=0 && (p.model==='pluck'||p.model==='strike'||v.env<1e-3)){ v.on=0; v.buf.fill(0); v.env=0; } }
+      for (let i=0;i<N;i++){ L[i]=Math.tanh(L[i]); if (R!==L) R[i]=Math.tanh(R[i]); }
+      return true; }
+  }
+  registerProcessor('em-phys', EmPhys);`;
+
+  let node=null, strip=null, ready=null, sent='', armed=true;
+  function ensure(){
+    if (ready) return ready;
+    ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
+      const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
+      node=new AudioWorkletNode(ctx,'em-phys',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+      strip=A.strip('phys',{label:'Physical voice'}); node.connect(strip.input); node.port.onmessage=e=>{ if (e.data&&e.data.ack) EM.audio.ack(e.data.ack); }; sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render();
+      return node; })();
+    return ready;
+  }
+  const g=k=>S.get('phys.'+k);
+  function params(){ const p={on:g('on')?1:0}; for (const k of ['model','mat','bright','decay','damp','pos','stretch','press','noise','rain','spread','level']) p[k]=g(k); return p; }
+  function push(){ if (!node) return; const p=params(), js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); } }
+  /* dur: seconds the note is held (bow and blow sustain that long); leave it out for the Ring length; off() lets go early */
+  function note(midi, vel=.8, dur){ if (!node){ if (g('on')) ensure().then(()=>{ if (node) note(midi,vel,dur); }); return; } if (!EM.audio.playable()) return; push(); EM.audio.send(node,{note:midi, vel:Math.max(.05,Math.min(1,vel)), dur}); }
+  function off(midi){ if (node) EM.audio.send(node,{off:midi}); }
+  const midiOfDeg=d=>{ const C=EM.cart; const k=C&&C.key?C.key():{root:9,sc:[0,2,3,5,7,8,10],oct:0}; const L=k.sc.length, o=Math.floor(d/L);
+    return 48+k.root+12*(k.oct+(+g('oct')||0))+12*o+k.sc[((d%L)+L)%L]; };
+  function playing(){ return (EM.players&&EM.players.st&&S.get('pl.arp.on')&&S.get('pl.arp.target')==='phys') || EM.cart && EM.cart.seqs.some(q=>S.get(EM.cart.P(q.i,'on'))&&S.get(EM.cart.P(q.i,'show'))&&S.get(EM.cart.P(q.i,'target'))==='phys'); }
+  function step(){
+    if (!node) return; push(); if (!g('on')) return;
+    const trig=g('trig'); if (!trig||trig==='none'||playing()) return;
+    const v=EM.audio.sig(trig);
+    if (armed && v>.55){ armed=false; const n=Math.round(EM.audio.sig(g('pitch'))*(3+g('range')*11)); note(midiOfDeg(n), .5+.5*Math.min(1,EM.audio.sig('level')*2+.3)); }
+    else if (v<.35) armed=true;
+  }
+  EM.loop.add('phys', step, {phase:31});
+  let offSave=null;
+  EM.audio.offlineHook({ async enter(){ offSave={node,strip,ready,armed}; node=strip=ready=null; sent=''; armed=true; if (g('on')) await ensure(); },
+    exit(){ if (!offSave) return; ({node,strip,ready,armed}=offSave); offSave=null; sent=''; } });
+  S.on('phys.on', v=>{ if (v) ensure(); });
+
+  /* 🎲 */
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2), set=(k,v)=>S.set('phys.'+k,v);
+  async function randomize(){
+    await ensure();
+    const m=pick(['strike','strike','pluck','pluck','bow','blow']); set('model',m); set('mat',pick(Object.keys(MATS)));
+    set('bright',R(.2,.95)); set('decay',m==='strike'?R(.3,.9):R(.2,.8)); set('damp',R(0,.7)); set('pos',R(.05,.5)); set('stretch',Math.random()<.5?0:R(.1,1));
+    set('press',R(.25,.85)); set('noise',R(0,.6)); set('rain',Math.random()<.45?0:R(.2,.9));
+    set('trig',pick(['beat','beat','onset','sKick','sHat','m1','m2','lfoFast','rand'])); set('pitch',pick(['pHue','pBright','pX','pY','m1','m2','m3','rand','centroid']));
+    set('range',R(.2,.9)); set('oct',pick([-1,0,0,1])); set('spread',R(.2,.9)); set('level',R(.6,.95));
+    if (EM.mod){ const L=Object.assign({},S.raw('mod.links')); for (const k of ['phys.bright','phys.pos']) delete L[k];
+      if (Math.random()<.5) L['phys.pos']={src:pick(['m1','m2','m3','m4','motion','level']),amt:R(.1,.25)*(Math.random()<.5?-1:1),min:.02,max:.5,step:.01};
+      if (Math.random()<.3) L['phys.bright']={src:pick(['m1','m2','high','bright']),amt:R(.15,.4)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+      S.set('mod.links',L); }
+    set('on',true);
+  }
+  return { ensure, note, off, randomize, MODELS, MATS, get node(){ return node; } };
+})();
+
+/* Keys: play any voice from a MIDI keyboard or the keys on screen.
+   MIDI notes that aren't learned to a control play the chosen voice; Scale lock snaps to the synth's key. */
+EM.keys = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define('keys.'+p,v,m);
+  const TG={phys:'Physical voice',wcv:'West coast voice',lead:'Synth lead (while the loop plays)'};
+  D('target','phys',{label:'Keys play',options:TG}); D('oct',0,{min:-3,max:3,step:1,label:'Octave',save:true});
+  D('snap',false,{label:'Scale lock'}); D('midi',true,{label:'MIDI keyboard plays'}); D('vel',.8,{min:.1,max:1,step:.01,label:'Touch velocity'});
+  const held=new Map(); const lis=new Set();
+  function snap(m){ if (!S.get('keys.snap')||!EM.cart||!EM.cart.key) return m; const k=EM.cart.key(); let best=m, bd=99;
+    for (let d=-6;d<=6;d++){ const x=m+d, pc=(((x-k.root)%12)+12)%12; if (k.sc.includes(pc)&&Math.abs(d)<bd){ bd=Math.abs(d); best=x; } } return best; }
+  function on(m, vel){ const t=S.get('keys.target'), n=snap(m); held.set(m,n); lis.forEach(f=>f(m,true));
+    if (t==='phys'){ if (!S.get('phys.on')) S.set('phys.on',true); EM.phys.note(n, vel, 30); }
+    else if (t==='wcv'&&EM.voice){ if (!S.get('wcv.on')) S.set('wcv.on',true); EM.voice.note(n, vel); }
+    else if (t==='lead'&&EM.AS&&EM.AS.seq) EM.AS.seq.lead(n, vel, .5, .6); }
+  function off(m){ const n=held.get(m); held.delete(m); lis.forEach(f=>f(m,false)); if (n!=null&&S.get('keys.target')==='phys') EM.phys.off(n); }
+  function fromMidi(m, vel){ if (!S.get('keys.midi')) return; EM.audio.init().then(()=>EM.audio.resume&&EM.audio.resume()); vel>0?on(m,vel):off(m); }
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  function randomize(){ const t=pick(['phys','phys','wcv']); S.set('keys.target',t); S.set('keys.oct',pick([-1,0,0,1])); S.set('keys.snap',Math.random()<.6);
+    if (t==='phys') EM.phys.randomize(); else if (EM.voice) EM.voice.randomize(); }
+  return { on, off, fromMidi, randomize, snap, TG, listen:f=>lis.add(f) };
 })();
 
 /* ---- audio/spectral.js ---- */
@@ -8453,6 +8621,50 @@ EM.uiPlayers = (function(){
   return { build };
 })();
 
+/* ---- ui/phys.js ---- */
+/* Electric Mountain · ui/phys.js — the Physical voice panel and the Keys (Sound tab, after the West coast voice). */
+EM.uiPhys = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, P=k=>'phys.'+k;
+  const NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+  function keybed(){
+    const bed=h('div',{class:'keybed','data-learn':'keys-bed',role:'group','aria-label':'Keys'}), keys=[];
+    const base=()=>48+12*(+S.get('keys.oct')||0);
+    let wi=0; for (let i=0;i<25;i++){ const pc=i%12, blk=[1,3,6,8,10].includes(pc);
+      const k=h('div',{class:'kb '+(blk?'blk':'wht'),'data-i':i}, !blk&&pc===0?h('span',{},'C'):''); k.style.left=blk?`calc(${wi}*var(--kw) - var(--kw)*.3)`:`calc(${wi}*var(--kw))`; if (!blk) wi++;
+      keys.push(k); bed.append(k); }
+    bed.style.setProperty('--n',wi);
+    const down=new Map();   // pointerId -> midi
+    const midiAt=(x,y)=>{ const el=document.elementFromPoint(x,y); const k=el&&el.closest&&el.closest('.kb'); if (!k||!bed.contains(k)) return null; const r=k.getBoundingClientRect();
+      return {m:base()+(+k.dataset.i), vel:Math.max(.15,Math.min(1,S.get('keys.vel')*(.55+.45*(y-r.top)/r.height)))}; };
+    const press=(id,hit)=>{ const prev=down.get(id); if (hit&&prev===hit.m) return; if (prev!=null){ EM.keys.off(prev); down.delete(id); } if (hit){ down.set(id,hit.m); EM.keys.on(hit.m,hit.vel); } };
+    bed.addEventListener('pointerdown',e=>{ if (document.body.classList.contains('learn-on')) return; e.preventDefault(); bed.setPointerCapture(e.pointerId); EM.audio.init().then(()=>EM.audio.resume&&EM.audio.resume()); press(e.pointerId, midiAt(e.clientX,e.clientY)); });
+    bed.addEventListener('pointermove',e=>{ if (down.has(e.pointerId)) press(e.pointerId, midiAt(e.clientX,e.clientY)); });
+    const up=e=>press(e.pointerId,null); bed.addEventListener('pointerup',up); bed.addEventListener('pointercancel',up);
+    EM.keys.listen((m,on)=>{ const i=m-base(); if (i>=0&&i<25) keys[i].classList.toggle('on',on); });
+    return bed;
+  }
+  function build(after){
+    const opts=()=>EM.mod.options({none:'Nothing (sequencers and keys only)'}), pOpts=()=>EM.mod.options();
+    const strikeOnly=[select(P('mat'))], held=[slider(P('press')), slider(P('noise'))];
+    const ph=section('Physical voice',{color:'blu',key:'phys',sub:'Plucked and bowed strings, struck glass, metal, wood, skin and bells, and a blown reed, all modelled as real objects. Rain scatters tiny re-strikes over each note. Plays on any signal, from a sequencer or the arp, or from the Keyboard below.'},
+      row(toggle(P('on'),{label:'On'}), button('🎲 Randomize',()=>EM.phys.randomize(),{learn:'random-phys',title:'A new object and how it plays, and switches it on'}),
+        button('Strike',()=>{ EM.phys.ensure().then(()=>{ if (!S.get(P('on'))) S.set(P('on'),true); EM.audio.resume&&EM.audio.resume(); setTimeout(()=>EM.phys.note(57+Math.floor(Math.random()*12),.9),30); }); },{learn:'phys-strike'})),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'phys-obj'}, h('h3',{},'Object'), grid(select(P('model')), ...strikeOnly, slider(P('bright')), slider(P('decay')), slider(P('damp')), slider(P('pos')), slider(P('stretch')), ...held)),
+        h('div',{class:'spunit','data-unit':'phys-rain'}, h('h3',{},'Rain & space'), grid(slider(P('rain')), slider(P('spread')), slider(P('level')))),
+        h('div',{class:'spunit','data-unit':'phys-play'}, h('h3',{},'Playing'), grid(select(P('trig'),{options:opts}), select(P('pitch'),{options:pOpts}), slider(P('range')), slider(P('oct'))))));
+    const sync=()=>{ const m=S.get(P('model')); strikeOnly.forEach(e=>e.hidden=m!=='strike'); held.forEach(e=>e.hidden=!(m==='bow'||m==='blow')); }; S.on(P('model'),sync); sync();
+    const octL=h('span',{class:'kboct'}), showOct=()=>{ const o=+S.get('keys.oct')||0; octL.textContent='C'+(3+o); }; S.on('keys.oct',showOct); showOct();
+    const kk=section('Keyboard',{color:'yel',key:'keys',sub:'Play a voice from the keys here or from a MIDI keyboard. Slide across for a glissando; lower on a key plays louder. MIDI notes you have learned to a control still press that control.'},
+      row(select('keys.target'), button('🎲 Randomize',()=>EM.keys.randomize(),{learn:'random-keys',title:'A voice for the keys, an octave and scale lock, with a new sound'}),
+        button('‹ Oct',()=>S.set('keys.oct',Math.max(-3,(+S.get('keys.oct')||0)-1)),{learn:'keys-down'}), octL, button('Oct ›',()=>S.set('keys.oct',Math.min(3,(+S.get('keys.oct')||0)+1)),{learn:'keys-up'}),
+        toggle('keys.snap',{label:'Scale lock'}), toggle('keys.midi',{label:'MIDI plays'})),
+      keybed(), grid(slider('keys.vel')));
+    after.after(ph); ph.after(kk); return kk;
+  }
+  return { build, NAMES };
+})();
+
 /* ---- ui/kit.js ---- */
 /* Electric Mountain · ui/kit.js — the Drum kit panel (Sound tab, after the Players): load a kit, then pick any
    drum for each of the eight slots, tune it, shorten it, set its level; tap a pad to hear it. 🎲 mixes a kit. */
@@ -8895,7 +9107,7 @@ EM.midi = (function(){
     else return;
     if (learning && target && value>0){ const k=keyOf(target); for (const m in map) if (map[m]===k) delete map[m]; map[key]=k; target.classList.remove('learn-target'); target=null; save();
       info.textContent='Mapped '+key+'. Tap another control, or press Done.'; return; }
-    const k=map[key]; if (!k) return; const el=find(k); if (!el) return;
+    const k=map[key]; if (!k){ if (note&&EM.keys) EM.keys.fromMidi(d1, value?d2/127:0); return; } const el=find(k); if (!el) return;
     if (k==='b:flash'){ EM.state.set('vis.flashHeld', note?value>0:value>.5); return; }
     if (el.type==='range'){ const mn=+el.min, mx=+el.max; el.value=note?(value?mx:mn):mn+(mx-mn)*value; el.dispatchEvent(new Event('input',{bubbles:true})); }
     else if (el.tagName==='SELECT'){ const n=el.options.length; el.selectedIndex=Math.min(n-1,Math.floor(value*n)); el.dispatchEvent(new Event('change',{bubbles:true})); }
@@ -9237,6 +9449,18 @@ EM.tour = (function(){
       {el:'[data-path="vis.key#luma"]',t:'Luma key',b:`<p>Lets only the bright or the dark parts through. With the shape set to <em>No shape</em> it is a plain keyer.</p>`},
       {el:'[data-path="vis.key#at"]',t:'Where',b:`<p><em>Before feedback</em> feeds the shape into video feedback and echo so it smears and tunnels; <em>On top</em> keeps it crisp over everything.</p>`},
       {el:'[data-learn="random-key"]',t:'Randomize',b:`<p>A new shape, fill and colours, often with size or rotation linked to the beat or a modulator. Visuals <em>Randomize</em> and <em>Shift+R</em> can bring it in too. Assign mod moves any slider here.</p>`}]},
+    phys:{name:'Physical voice',sub:'Strings, struck objects and a reed, modelled as real things',steps:[
+      {el:'[data-sec="phys"]',t:'Physical voice',b:`<p>Six voices that model real objects instead of oscillators. <em>Strike</em> plays one note so you can hear the object.</p>`},
+      {el:'[data-unit="phys-obj"]',t:'Object',b:`<p><em>Model</em> picks a plucked string, a bowed string, a struck object or a blown reed. For struck objects, <em>Object</em> picks glass, metal, wood, skin, bell, bottle, plate or gong. <em>Strike point</em> changes which overtones ring; <em>Inharmonic</em> pulls them out of tune like a bent bar. Bow and reed add <em>Pressure</em> and noise.</p>`},
+      {el:'[data-unit="phys-rain"]',t:'Rain',b:`<p><em>Rain</em> scatters tiny re-strikes over each note, like grains or rain hitting the object: a stochastic cloud.</p>`},
+      {el:'[data-unit="phys-play"]',t:'Playing',b:`<p>It plays on any signal with notes in the synth's key. Or set a sequencer's or the arp's <em>Plays</em> to <em>Physical voice</em>, or play it from the Keyboard.</p>`},
+      {el:'[data-learn="random-phys"]',t:'Randomize',b:`<p>A new object and way of playing, and switches it on. <em>R</em> on the Sound tab and <em>Shift+R</em> bring it in sometimes too.</p>`}]},
+    keys:{name:'Keyboard',sub:'Play any voice from the screen or a MIDI keyboard',steps:[
+      {el:'[data-sec="keys"]',t:'Keyboard',b:`<p>Two octaves of keys. Tap or slide across them; lower on a key plays louder. Several fingers play chords.</p>`},
+      {el:'[data-path="keys.target"]',t:'What the keys play',b:`<p>The Physical voice, the West coast voice, or the synth lead while the loop plays. Held notes on a bowed string or reed sustain until you let go.</p>`},
+      {el:'[data-path="keys.snap"]',t:'Scale lock',b:`<p>Snaps every key to the synth's key, so nothing is out of key. <em>‹ Oct</em> and <em>Oct ›</em> move the keys.</p>`},
+      {el:'[data-path="keys.midi"]',t:'MIDI keyboard',b:`<p>With this on, notes from a MIDI keyboard play the voice. Notes you have learned to a control with MIDI learn still press that control.</p>`},
+      {el:'[data-learn="random-keys"]',t:'Randomize',b:`<p>Picks a voice for the keys, an octave and scale lock, and gives the voice a new sound.</p>`}]},
     wcv:{name:'West coast voice',sub:'FM or picture wavetable, ring mod, wavefolder and a low-pass gate',steps:[
       {el:'[data-sec="wcv"]',t:'West coast voice',b:`<p>A four-voice complex oscillator. <em>Strike</em> plays one note; the scope shows one cycle of the wave as it leaves the folder.</p>`},
       {el:'[data-unit="wcv-osc"]',t:'Oscillator',b:`<p><em>Complex FM</em> bends a sine with a second oscillator at <em>Mod ratio</em>; <em>Picture wavetable</em> reads a row of the picture as the wave (<em>Row scan</em> walks down it). <em>Ring mod</em> and <em>Fold</em> add harmonics.</p>`},
@@ -9368,7 +9592,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','spec','voc','space','visuals','key','warp','colour','fstore','mod','combi','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','kit','wcv','phys','keys','spec','voc','space','visuals','key','warp','colour','fstore','mod','combi','rack','fe','console','char','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -9499,7 +9723,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); }
@@ -9522,7 +9746,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.rack.build(L.panes.mod); EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.rack.build(L.panes.mod); EM.uiSpace.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
