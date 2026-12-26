@@ -701,7 +701,7 @@ EM.audio = (function(){
     if (ready) return ready;
     ready = (async()=>{
       const AC = window.AudioContext||window.webkitAudioContext;
-      ctx = new AC({latencyHint:'interactive'});
+      ctx = new AC({latencyHint: (matchMedia('(pointer:coarse)').matches ? 'playback' : 'interactive')});   // phones: a bigger audio buffer, so a busy or warm phone doesn't crackle
       master = makeMaster();
       capSum = ctx.createGain(); master.out.connect(capSum); master.rec.connect(capSum);
       postBus = ctx.createGain(); postBus.connect(ctx.destination); postBus.connect(capSum);
@@ -5738,6 +5738,31 @@ EM.moods = (function(){
   for (const [k,[n,bpm,sc,beat,en,look,st]] of Object.entries(ST)) M['st_'+k]={name:'State · '+n,bpm,sc,beat,energy:en,slow:beat?2:3,look,
     prefer:['bw.on','space.tex.on','poly.on','phys.on','gran.on','space.echo.on','move.on'],avoid:beat?CALM:CALM.concat('pl.bm.on'),
     style:Object.assign({'bw.state':k,'bw.on':true},beat?{}:{'pl.bm.on':false},st)};
+  /* The picture side of a mood: each mood belongs to a visual family that picks the generative sources in the pool, the
+     visual preset, how fast it cuts, and which warps and colour looks the dice may land on. */
+  const VFAM={
+    calm:{gens:['Liquid light','Ink bloom','Flow stipple','Contour lines','Point cloud','Acrylic pour','Moiré orbs','Orbs & trails'],preset:['Ambient drift','Liquid dream'],cut:['8','8','4'],fade:[.8,1.5],warp:[0,4,9,8],col:[0,6,7,7]},
+    psych:{gens:['Liquid light','Turing patterns','Acrylic pour','Op-art circles','Moiré orbs','Spiral blocks','Rotoreliefs','Orbs & trails'],preset:['Kaleido rave','Liquid dream'],cut:['4','2','4'],fade:[.3,1],warp:[2,3,1,4,2],col:[2,1,5,2]},
+    glitch:{gens:['Disorder grid','Cut-up strips','Chance collage','Random walk','Event score','Scope XY','Squares & stripes','Voxel relief'],preset:['Glitch noise','Pixel drift'],cut:['onset','1','2'],fade:[0,.1],warp:[6,5,0,7],col:[4,3,5,4]},
+    club:{gens:['Oscillons','Harmonic dots','Op-art circles','Woven ribbons','Sliced weave','Mirrored chevrons','Squares & stripes','Scope XY'],preset:['Pulse','Lens grid','Clean cuts'],cut:['2','4','1'],fade:[0,.2],warp:[5,7,3,0],col:[1,5,0,2]},
+    organic:{gens:['Ink bloom','Rule drawing','Cube studies','Contour lines','Flow stipple','Sticker blobs','Harmonic dots','Rotoreliefs'],preset:['Clean cuts','Liquid dream','Ambient drift'],cut:['4','8','4'],fade:[.3,1],warp:[0,9,8,0],col:[0,7,2,0]}};
+  const FAMOF=k=>/^(ambient|meditative|drone|oceanic|easy|st_(sleep|nap|med|calm|stress|ground))$/.test(k)?'calm'
+    :/^(psych|kraut|prog|vapor|trance|deephouse|jazz|st_(lucid|hypna|obe|trance|flow|insight))$/.test(k)?'psych'
+    :/^(noise|experimental|idm|glitchhop|micro|concrete|avant|nowave|hardcore|aggressive|jungle|broken)$/.test(k)?'glitch'
+    :/^(techno|electroclash|hiphop|boombap|postpunk|moog|st_(focus|alert))$/.test(k)?'club':'organic';
+  function visual(k, full){ const F=VFAM[FAMOF(k)], G=EM.GEN&&EM.GEN.GENS; if (!F) return;
+    const gp=EM.sources?EM.sources.pool.filter(it=>it.type==='gen'&&!it.vs):[], off=gp.filter(it=>!F.gens.includes(it.name)&&it.name!=='Synth picture').length;
+    if (full||(gp.length&&off*2>gp.length)){
+      if (G&&EM.sources){ const pool=EM.sources.pool, avail=F.gens.filter(n=>G[n]), n=3+Math.floor(Math.random()*2), got=new Set();
+        while (got.size<Math.min(n,avail.length)) got.add(pick(avail));
+        for (const it of pool.filter(it=>it.type==='gen'&&!it.vs)) EM.sources.remove(it); for (const g of got) EM.sources.addGen(g);
+        S.set('vis.genPool',[...got],'fe'); if (EM.uiVisuals&&EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+      if (full){ const pr=pick(F.preset); if (EM.VD&&EM.VD.PRESETS[pr]&&EM.scenes.applyVisualPreset) EM.scenes.applyVisualPreset(pr);
+        set('vis.cutMain',pick(F.cut)); set('vis.fadeLen',+r(F.fade[0],F.fade[1]).toFixed(2)); } }
+    // keep the dice in the family: warps and colour looks that the mood would choose, when those devices are on
+    const w=S.get('vis.warp'), c=S.get('vis.col');
+    if (w&&w.on&&!F.warp.includes(+w.mode)) set('vis.warp#mode',pick(F.warp.filter(x=>x)));
+    if (c&&c.on&&!F.col.includes(+c.look)) set('vis.col#look',pick(F.col.filter(x=>x)||[2])); }
   const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([k,m])=>({[k]:m.name})));
   S.define('fe.mood','none',{label:'Mood',options:OPTS});
   const get=k=>M[k]||null;
@@ -5753,13 +5778,14 @@ EM.moods = (function(){
       if (m.beat){ const b=m.beat; set('pl.bm.x',b.x); set('pl.bm.y',b.y); set('pl.bm.chaos',b.chaos||0); set('pl.bm.swing',b.swing||0); set('pl.bm.on',true); }
       if (m.look){ set('char.look',m.look); set('char.amt',+r(.4,.75).toFixed(2)); set('char.on',true); } }
     for (const [p,v] of Object.entries(m.style)) set(p,v);
+    try { visual(k, full); } catch(e){ console.error('[mood visual]',e); }
     for (const a of m.avoid) if (!a.endsWith('*')) set(a,false); }
   /* order the compose device list: the mood's favourites first, its avoided ones out */
   function devs(k, list){ const m=M[k]; if (!m) return list; const hit=(key,pat)=>pat.endsWith('*')?key.startsWith(pat.slice(0,-1)):key===pat;
     const kept=list.filter(([key])=>!m.avoid.some(a=>hit(key,a))); const rank=key=>{ const i=m.prefer.findIndex(pt=>hit(key,pt)); return i<0?99:i+Math.random()*1.5; };
     return kept.map(x=>[rank(x[0]),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]); }
   const resolve=k=>k==='random'?pick(Object.keys(M)):k;
-  return { M, OPTS, get, apply, devs, resolve, list:()=>Object.entries(M).map(([k,m])=>[k,m.name]).sort((a,b)=>a[1].localeCompare(b[1])) };
+  return { M, VFAM, FAMOF, visual, OPTS, get, apply, devs, resolve, list:()=>Object.entries(M).map(([k,m])=>[k,m.name]).sort((a,b)=>a[1].localeCompare(b[1])) };
 })();
 
 /* ---- core/hush.js ---- */
@@ -10500,7 +10526,7 @@ EM.tour = (function(){
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
       {el:'#stage',t:'That’s it',b:`<p>The other tours show each part in detail. The <em>Tour</em> button at the top brings this menu back.</p>`}]},
     loop:{name:'The loop',sub:'Sound and picture playing each other',steps:[
-      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.</p>`},
+      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.${phone?' On a phone the live picture shrinks a little when the phone gets busy or warm, so the sound stays smooth (renders keep full size).':''}</p>`},
       {el:'.flow',t:'Both directions',b:`<p>The bars show sound reaching the visuals and the visuals reaching the synth. ${tap} Sound or Visuals to jump to that tab.</p>`},
       {el:'[data-path="synth.p#look"]',t:'Synth looks at',b:`<p>Left: the synth reads its own picture. Right: it reads the finished visuals, closing the loop. In between mixes both.</p>`},
       {el:'.eyes',t:'What the synth sees',b:`<p>The scan line plays this like a graphic score: bright spots become notes, colour picks chords, texture and motion play drums.</p>`},
@@ -10662,7 +10688,7 @@ EM.tour = (function(){
       {el:'[data-learn="random-combi"]',t:'Randomize and save',b:`<p>🎲 gives every knob a few controls from all over the rig and every button a device switch. Save a setup as a <em>combi</em> and load it back from the menu. Knobs can be MIDI-learned, moved by Chaos Conductor, or follow a modulator with <em>Assign mod</em>. A control a knob drives leaves any other mod link it had.</p>`}]},
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
-      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
+      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. A mood sets the sound (tempo, scale, drums, the loop's own voices) and the picture: it fills the pool with fitting generative sources, picks a visual preset and cutting speed, and keeps warps and colour looks in its family (calm, psychedelic, glitch, club or organic). It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it downloads when it's done.</p>`},
       {el:'[data-learn="fe-score"]',t:'Score',b:`<p>Turns the piece into a graphic score for musicians who play along live: tempo, key and the notes of the scale at the top, then lettered cues, sections, an energy curve and a lane for every device (line = sounding, ◆ = changes, ramp = glides). A cue sheet below says in words what to play at each letter. Download it as SVG or PNG, print it or save a PDF, or share it from your phone.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
@@ -10745,6 +10771,25 @@ EM.tour = (function(){
     if (!EM.store.get('em-tour-seen')){ nudge=mk('tourNudge'); nudge.innerHTML='<span>New here? Take a quick tour.</span><button class="primary">Show me</button><button aria-label="Close">✕</button>';
       const [y,n]=nudge.querySelectorAll('button'); y.onclick=()=>menu(false); n.onclick=()=>{ EM.store.set('em-tour-seen',1); nudgeOff(); }; } }
   return { init, menu, start, end, T, PER, tours };
+})();
+
+/* ---- ui/perf.js ---- */
+/* Electric Mountain · ui/perf.js — keeps sound smooth on phones. Phones heat up and slow down after a few minutes of
+   picture + sound; when the picture can't keep up, the live picture drops to a smaller size (renders keep the full
+   size) so the sound gets the processor first, and steps back up when there is room again. */
+EM.perf = (function(){
+  const S=EM.state; const phone=()=>document.body.classList.contains('phone')||matchMedia('(pointer:coarse)').matches;
+  const STEPS=[1,.75,.5,.375]; let lvl=0, low=0, high=0, base='';
+  function apply(){ const [w,h]=String(S.get('vis.size')).split('x').map(Number), k=STEPS[lvl]; if (!w||!h||!EM.output.resizeTo) return;
+    if (lvl===0) EM.output.restoreSize(); else EM.output.resizeTo(Math.max(160,Math.round(w*k/2)*2), Math.max(90,Math.round(h*k/2)*2)); }
+  function tick(){ if (!phone()||(EM.offline&&EM.offline.on)||document.hidden) { low=high=0; return; }
+    const sz=String(S.get('vis.size')); if (sz!==base){ base=sz; if (lvl) { lvl=0; } }
+    if (lvl&&EM.output.canvas&&EM.output.canvas.width===+sz.split('x')[0]) lvl=0;   // a render put the full size back
+    const fps=EM.loop.stats.fps;
+    if (fps&&fps<22){ high=0; if (++low>=4&&lvl<STEPS.length-1){ lvl++; low=0; apply(); } }
+    else if (fps>=45){ low=0; if (++high>=20&&lvl>0){ lvl--; high=0; apply(); } } else { low=Math.max(0,low-1); high=0; } }
+  setInterval(tick, 1000);
+  return { get level(){ return lvl; }, get scale(){ return STEPS[lvl]; }, tick };
 })();
 
 /* ---- ui/app.js ---- */
@@ -10841,6 +10886,7 @@ EM.app = (function(){
     // Scenes, patches, combis and MIDI are separate and untouched; the set-aside settings can be restored from the notice.
     const BOOT='em2-booting'; let fresh=false;
     try { if (localStorage.getItem(BOOT)||/[?&]safe\b/.test(location.search)){ const s=localStorage.getItem('em2-settings'); if (s){ localStorage.setItem('em2-settings-backup',s); localStorage.removeItem('em2-settings'); fresh=true; } } localStorage.setItem(BOOT,String(Date.now())); } catch(e){}
+    if (/[?&]safe\b/.test(location.search)) try { history.replaceState(null,'',location.pathname+location.search.replace(/[?&]safe\b(=[^&]*)?/,'').replace(/^&/,'?')+location.hash); } catch(e){}
     const booted=()=>{ try { localStorage.removeItem(BOOT); } catch(e){} };
     setTimeout(()=>{ if (EM.loop.frame>8) booted(); }, 3000);
     addEventListener('pagehide',()=>{ if (EM.loop.frame>8&&EM.loop.stats.fps>=3) booted(); });
