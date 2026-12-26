@@ -5479,7 +5479,7 @@ EM.fe = (function(){
   function init(){ if (EM.synth && EM.synth.onState) EM.synth.onState(()=>{ if (EM.audio.isOffline||(EM.offline&&EM.offline.on)) return; if (S.get('fe.withLoop')){ if (EM.synth.running && !playing) play(); else if (!EM.synth.running && playing) stop(); } }); }
   // offline renders: start from the top with the render's own clock, and put the live playhead back after
   let offSave=null;
-  EM.audio.offlineHook({ enter(){ offSave={playing,idx,t0,dur,glides,dir,xy:[...xy],snap:null}; if (playing||S.get('fe.withLoop')){ offSave.snap=S.snapshot(m=>m.save!==false); playing=true; idx=-1; dir=1; xy=[0,0]; } },
+  EM.audio.offlineHook({ enter(){ offSave={playing,idx,t0,dur,glides,dir,xy:[...xy],snap:null}; if (playing||S.get('fe.withLoop')||force){ offSave.snap=S.snapshot(m=>m.save!==false); playing=true; idx=-1; dir=1; xy=[0,0]; } },
     exit(){ if (!offSave) return; const snap=offSave.snap; ({playing,idx,t0,dur,glides,dir}=offSave); xy=offSave.xy; offSave=null; t0=performance.now(); if (snap) setTimeout(()=>S.apply(snap,'fe'),0); ev.dispatchEvent(new Event('state')); } });   // the piece's moves don't stay on the live rig
 
   /* ---- editing ---- */
@@ -5551,7 +5551,13 @@ EM.fe = (function(){
     return {mood:MD?MD.name:'', n:P.length, sec:Math.round(P.reduce((a,st)=>a+(+st.len),0)*barS)}; }
 
   const moodList=()=>EM.moods?EM.moods.list():[];
-  return { moodList, init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
+  /* the piece's length in seconds at its own tempo (a mood's opening move carries the tempo) */
+  let force=false;
+  function length(){ const N=S.get('fe.n')|0, st=S.get('fe.steps')||[]; let bars=0, bpm=0;
+    for (let i=0;i<N;i++){ const s=st[i]; if (!s) continue; bars+=(+s.len||0); if (!bpm) for (const m of s.moves||[]) if (m.t==='mood'&&m.full&&m.bpm) bpm=+m.bpm; }
+    const barS=bpm?240/bpm:beatMs()*4/1000; return Math.max(4,Math.round(bars*barS)); }
+  async function render(){ if (!EM.render) return; force=true; try { await EM.render.run({start:0,end:length()+4}); } finally { force=false; } }
+  return { length, render, moodList, init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
     get playing(){ return playing; }, get idx(){ return idx; }, get progress(){ return playing&&idx>=0?Math.min(1,(lastNow-t0)/Math.max(1,dur)):0; } };
 })();
 
@@ -9960,6 +9966,7 @@ EM.uiFe = (function(){
     playB=button('▶ Play',()=>F.playing?F.stop():F.play(),{class:'primary',learn:'fe-play',title:'Play the piece from step 1'});
     root=section('Chaos Conductor',{color:'red',key:'fe',sub:'Plays the whole rig like a player: each step lasts some bars and fires moves: recall a scene, switch devices on or off, press any 🎲 or performance button, move any slider (jump or glide). Compose writes a whole piece; Improvise adds moves of its own. Renders play it exactly.'},
       row(playB, button('🎲 Compose',()=>{ const r=F.compose(); sel=0; renderPads(); renderEd(); toast('Composed a '+(r.mood?r.mood+' ':'')+r.n+'-step piece, about '+Math.floor(r.sec/60)+':'+String(r.sec%60).padStart(2,'0')+' at this tempo: intro, build, peak, break, finale, outro'); },{learn:'fe-compose',title:'Write a whole piece from the devices the rig has'}),
+        button('🎬 Render piece',()=>{ const s=F.length()+4, m=Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); toast('Rendering the piece ('+m+') with the settings in Record & render. Progress shows there.'); const rs=document.querySelector('[data-sec="record"]'); if (rs) rs.scrollIntoView({behavior:'smooth',block:'start'}); F.render(); },{learn:'fe-render',title:'Make an MP4 of the whole piece from step 1, exactly as composed'}),
         button('🎲 Variation',()=>{ F.vary(); renderPads(); renderEd(); },{learn:'fe-vary',title:'Change about a quarter of the moves'}),
         button('🎲 Random steps',()=>{ const N=S.get('fe.n')|0; for (let i=0;i<N;i++) F.randomStep(i); renderPads(); renderEd(); },{learn:'fe-step',title:'Random moves on every step'}),
         button('Clear',()=>{ S.set('fe.steps',Array.from({length:8},F.blank)); S.set('fe.n',8); sel=0; renderPads(); renderEd(); })),
@@ -10512,6 +10519,7 @@ EM.tour = (function(){
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
       {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
+      {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it downloads when it's done.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
       {el:'.fepads',t:'Steps',b:`<p>The lit pad is playing, with a bar showing how far through it is. ${tap} a pad to edit it below.</p>`},
