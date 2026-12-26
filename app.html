@@ -419,8 +419,10 @@ EM.store = {
 EM.loop = (function(){
   const tasks = []; let raf=0, last=0, n=0, running=false;
   const stats = { fps:0, frameMs:0, _f:0, _t:0 };
+  let lastRun=0;
   function frame(now){
     raf = requestAnimationFrame(frame);
+    const cap=EM.loop.capFps; if (cap && lastRun && now-lastRun < 1000/cap-2) return; lastRun=now;
     const dt = Math.min(0.1, last ? (now-last)/1000 : 1/60); last = now; n++;
     const t0 = performance.now();
     const offR=EM.offline&&EM.offline.on; for (const t of tasks){ if (n % t.every || (offR && t.phase<90)) continue; /* an offline render steps those itself */ try { t.fn(now, dt*t.every, n); } catch(e){ if (!t.err){ t.err=1; console.error('[loop:'+t.name+']', e); } } }
@@ -10526,7 +10528,7 @@ EM.tour = (function(){
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
       {el:'#stage',t:'That’s it',b:`<p>The other tours show each part in detail. The <em>Tour</em> button at the top brings this menu back.</p>`}]},
     loop:{name:'The loop',sub:'Sound and picture playing each other',steps:[
-      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.${phone?' On a phone the live picture shrinks a little when the phone gets busy or warm, so the sound stays smooth (renders keep full size).':''}</p>`},
+      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.${phone?' <em>Phone saver</em> (in Perform, on by default on phones) runs the picture at 30 frames a second and half size and keeps at most 3 self-playing sound devices on at once, so the phone stays cooler and the sound smooth; renders keep full size and quality.':''}</p>`},
       {el:'.flow',t:'Both directions',b:`<p>The bars show sound reaching the visuals and the visuals reaching the synth. ${tap} Sound or Visuals to jump to that tab.</p>`},
       {el:'[data-path="synth.p#look"]',t:'Synth looks at',b:`<p>Left: the synth reads its own picture. Right: it reads the finished visuals, closing the loop. In between mixes both.</p>`},
       {el:'.eyes',t:'What the synth sees',b:`<p>The scan line plays this like a graphic score: bright spots become notes, colour picks chords, texture and motion play drums.</p>`},
@@ -10779,17 +10781,29 @@ EM.tour = (function(){
    size) so the sound gets the processor first, and steps back up when there is room again. */
 EM.perf = (function(){
   const S=EM.state; const phone=()=>document.body.classList.contains('phone')||matchMedia('(pointer:coarse)').matches;
-  const STEPS=[1,.75,.5,.375]; let lvl=0, low=0, high=0, base='';
+  /* Phone saver: picture at 30 frames a second and half size, and at most 3 self-playing sound devices at once
+     (the one switched on longest ago makes way). Auto = on for phones. */
+  S.define('ui.saver','auto',{scene:false,label:'Phone saver',options:{auto:'Auto (on for phones)',on:'On',off:'Off'}});
+  const saving=()=>{ const v=S.get('ui.saver'); return v==='on'||(v==='auto'&&phone()); };
+  const MAXDEV=3, order=[];
+  if (EM.hush) for (const pth of EM.hush.PATHS) if (S.meta(pth)) S.on(pth,v=>{ const i=order.indexOf(pth); if (i>=0) order.splice(i,1); if (v) order.push(pth); });
+  function capDevices(){ if (!saving()||!EM.hush) return; const on=EM.hush.PATHS.filter(pth=>S.meta(pth)&&S.get(pth)&&pth!=='wcv.drone');
+    for (const pth of on) if (!order.includes(pth)) order.unshift(pth);
+    let live=order.filter(pth=>on.includes(pth)); while (live.length>MAXDEV){ const old=live.shift(); S.set(old,false,'saver'); } }
+  const STEPS=[1,.75,.5,.375]; let lvl=0, low=0, high=0, base='', was=null;
+  const minLvl=()=>saving()?2:0;
   function apply(){ const [w,h]=String(S.get('vis.size')).split('x').map(Number), k=STEPS[lvl]; if (!w||!h||!EM.output.resizeTo) return;
     if (lvl===0) EM.output.restoreSize(); else EM.output.resizeTo(Math.max(160,Math.round(w*k/2)*2), Math.max(90,Math.round(h*k/2)*2)); }
-  function tick(){ if (!phone()||(EM.offline&&EM.offline.on)||document.hidden) { low=high=0; return; }
-    const sz=String(S.get('vis.size')); if (sz!==base){ base=sz; if (lvl) { lvl=0; } }
-    if (lvl&&EM.output.canvas&&EM.output.canvas.width===+sz.split('x')[0]) lvl=0;   // a render put the full size back
+  function tick(){ const sv=saving(); EM.loop.capFps=sv?30:0; if (sv!==was){ was=sv; if (!(EM.offline&&EM.offline.on)){ lvl=Math.max(minLvl(), sv?lvl:0); apply(); } }
+    if (!(EM.offline&&EM.offline.on)) capDevices();
+    if (!phone()&&!sv||(EM.offline&&EM.offline.on)||document.hidden) { low=high=0; return; }
+    const sz=String(S.get('vis.size')); if (sz!==base){ base=sz; lvl=minLvl(); if (lvl) apply(); }
+    if (lvl&&EM.output.canvas&&EM.output.canvas.width===+sz.split('x')[0]){ lvl=0; if (minLvl()){ lvl=minLvl(); apply(); } }   // a render put the full size back
     const fps=EM.loop.stats.fps;
     if (fps&&fps<22){ high=0; if (++low>=4&&lvl<STEPS.length-1){ lvl++; low=0; apply(); } }
-    else if (fps>=45){ low=0; if (++high>=20&&lvl>0){ lvl--; high=0; apply(); } } else { low=Math.max(0,low-1); high=0; } }
+    else if (fps>=45){ low=0; if (++high>=20&&lvl>minLvl()){ lvl--; high=0; apply(); } } else { low=Math.max(0,low-1); high=0; } }
   setInterval(tick, 1000);
-  return { get level(){ return lvl; }, get scale(){ return STEPS[lvl]; }, tick };
+  return { saving, get level(){ return lvl; }, get scale(){ return STEPS[lvl]; }, tick };
 })();
 
 /* ---- ui/app.js ---- */
@@ -10840,6 +10854,7 @@ EM.app = (function(){
       row(button('Export',()=>EM.save(EM.scenes.exportJSON(),'electric-mountain-scenes.json')), button('Import',imp)),
       row(tapB, button('Cut main',()=>EM.editor.cut('main'),{learn:'cut-main'}), button('Cut overlay',()=>EM.editor.cut('ovl'),{learn:'cut-ovl'}), flash),
       row(EM.midi.button(), EM.uiMod.button(), EM.midi.info), EM.midi.controls(),
+      row(select('ui.saver',{label:'🔋 Phone saver'})),
       row(select('ui.type'), button('🎲',()=>{ const o=Object.keys(S.meta('ui.type').options).filter(k=>k!==S.get('ui.type')); S.set('ui.type',o[Math.floor(Math.random()*o.length)]); },{title:'Random lettering',learn:'random-type'})),
       grid(slider('vis.master'), select('vis.size',{options:{'1280x720':'16:9 · 1280×720','1920x1080':'16:9 · 1920×1080','1080x1080':'1:1 · 1080×1080 (feed)','1080x1920':'9:16 · 1080×1920 (Reels/TikTok/Shorts)','1080x1350':'4:5 · 1080×1350 (IG portrait)'}})),
       row(phone?null:button('Open output window',()=>{ if (!EM.output.openPopup()) toast('Allow pop-ups to open the output window'); }), button('Fullscreen',fullscreen), button('Hide panel',()=>S.set('ui.hidden',true))));
