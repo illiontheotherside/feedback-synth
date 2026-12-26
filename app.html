@@ -2251,6 +2251,57 @@ const ORB_PALS={
 const ORB_SHAPES=['sphere','ribbed','wavy','bubbles','horizon','tunnel'];
 function hx(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
 function mixc(a,b,t){ a=hx(a); b=hx(b); return `rgb(${Math.round(a[0]+(b[0]-a[0])*t)},${Math.round(a[1]+(b[1]-a[1])*t)},${Math.round(a[2]+(b[2]-a[2])*t)})`; }
+const ORB_FS=`
+uniform vec2 uWH, uC; uniform float uShape,uR,uWob,uPh,uM; uniform vec4 uBub[6];
+float erfA(float x){ float a=.147, x2=x*x; return sign(x)*sqrt(1.-exp(-x2*(1.2732+a*x2)/(1.+a*x2))); }
+float boxCov(float d,float lw){ return clamp(min(d+lw*.5,.5)-max(d-lw*.5,-.5),0.,1.); }
+float sdBody(vec2 p, int b, out vec2 bc, out float rr){
+  if (uShape>2.5){ vec4 B=uBub[b]; bc=B.xy; rr=B.z; return length(p-bc)-rr; }
+  bc=uC; rr=uR; vec2 d=p-uC;
+  if (uShape<.5) return length(d)-uR;
+  if (uShape<1.5){ float H=uR*1.15, y=clamp(d.y,-H,H), base=sqrt(max(0.,1.-(y/H)*(y/H))), rib=1.+(.07+uWob*.08)*abs(sin((y/H+1.)*5.*1.5707963+uPh*.5));
+    float W=uR*1.05, dh=abs(d.y)<H?abs(d.x)-W*pow(base,.6)*rib:1e5, bx=pow(min(abs(d.x)/W,1.),1./.6), dv=abs(d.x)<W?abs(d.y)-H*sqrt(max(0.,1.-bx*bx)):1e5;
+    return dh<0. ? (dv<0.?max(dh,dv):dh) : (dv>0.?min(dh,dv):dh); }
+  vec2 q=d/vec2(1.12,.95); float a=atan(q.y,q.x), r=uR*(1.+(.1+uWob*.12)*sin(3.*a+uPh)+(.05+uWob*.08)*sin(5.*a-uPh*1.3)); return (length(q)-r)*1.03; }
+// distance to the nearest line of a family whose lines sit at y0+n*s, bent by off(x,y) sampled on a polyline grid
+float lineOff(float x, float y, float by, float rr, float f, float amp, float dir){ float yy=y-by; return sin(x*f+yy*.02+uPh*dir)*amp*(1.-abs(yy)/(rr*1.6)); }
+vec2 orbLines(vec2 p, float by, float rr, float k){
+  float sp=max(2.2,uM/380.), s2=sp*1.02, amp=sp*(1.5+uHigh*6.), f=6.2831853/(uM*(.05+uWob*.03)), dir=k>.5?1.3:-1.;
+  float y0=by-rr*1.4+k*sp*.5, xs0=uC.x-uWH.x*.8, st=uM/48., m=floor((p.x-xs0)/st), xa=xs0+m*st, tl=(p.x-xa)/st;
+  float n0=floor((p.y-lineOff(p.x,p.y,by,rr,f,amp,dir)-y0)/s2+.5), best=1e9;
+  for (int j=-1;j<=1;j++){ float n=n0+float(j), y=y0+n*s2; if (n<0.||y>=by+rr*1.4) continue;
+    float va=y+lineOff(xa,y,by,rr,f,amp,dir), vb=y+lineOff(xa+st,y,by,rr,f,amp,dir), v=mix(va,vb,tl), sl=(vb-va)/st;
+    float dd=(p.y-v)/sqrt(1.+sl*sl); if (abs(dd)<abs(best)) best=dd; }
+  return vec2(best, max(.6,sp*.35)); }
+vec4 grad4(float t, vec4 a, vec4 b, vec4 c, vec4 d, float s1, float s2){ t=clamp(t,0.,1.); return t<s1?mix(a,b,t/s1): t<s2?mix(b,c,(t-s1)/(s2-s1)): mix(c,d,(t-s2)/(1.-s2)); }
+void main(){
+  vec2 p=vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y)/uRes*uWH; vec3 c=uP0;
+  if (uShape>4.5){ // tunnel of rays
+    vec2 v=uC+vec2(sin(uPh*.4)*uM*.08, -uM*.12), d=p-v; float r=length(d), D=length(uWH), tw=.6+uWob*.6;
+    float a=atan(d.y,d.x)-sin(r/D*4.-uPh)*.12*tw, u=(a-uPh*.2)/6.2831853*180., lw=max(1.5,uM/110.)*(1.+uHigh*.6);
+    for (int k=0;k<2;k++){ float fk=float(k), i=2.*floor((u-fk)/2.+.5)+fk, dist=abs(u-i)*6.2831853/180.*r;
+      if (r<=D) c=mix(c, k==1?uP1:uP3, clamp(lw*.5-dist+.5,0.,1.)); }
+    float g=r/(uM*.5), al=g<.25?mix(1.,.6,g/.25):mix(.6,0.,clamp((g-.25)/.75,0.,1.)); c=mix(c,uP3,al);
+    c=mix(c,uP1,clamp(uM*.012*(1.+uBass*2.)-r+.5,0.,1.)); o=vec4(c,1.); return; }
+  if (uShape>3.5){ // horizon
+    float bh=uR*(.35+uWob*.2+uBass*.2), dx=p.x-uC.x, dy=p.y-uC.y;
+    if (abs(dy)<=bh){ float r=length(vec2(dx,dy*uWH.x*.7/bh))/(uWH.x*.7); vec4 g=grad4(r,vec4(uP1,1.),vec4(uP2,1.),vec4(uP3,.5),vec4(uP3,0.),.35,.75); c=mix(c,g.rgb,g.a); }
+    float sp=max(2.2,uM/380.), st=uM/40., m=floor(p.x/st), xa=m*st, tl=(p.x-xa)/st, ex=sp*(1.+uHigh*4.), best=1e9;
+    float n0=floor(p.y/sp+.5);
+    for (int j=-6;j<=6;j++){ float y=(n0+float(j))*sp; if (y<0.||y>=uWH.y) continue; float en=exp(-pow((y-uC.y)/(bh*2.),2.));
+      float va=y+sin(xa*.012+y*.004+uPh)*ex*en, vb=y+sin((xa+st)*.012+y*.004+uPh)*ex*en, sl=(vb-va)/st, dd=(p.y-mix(va,vb,tl))/sqrt(1.+sl*sl); if (abs(dd)<abs(best)) best=dd; }
+    c=mix(c,uP0,.35*boxCov(best,max(.6,sp*.35))); o=vec4(c,1.); return; }
+  int nb=uShape>2.5?6:1;
+  for (int b=0;b<6;b++){ if (b>=nb) break; vec2 bc; float rr; float d=sdBody(p,b,bc,rr);
+    float sig=uM*.05*(1.+uLevel)*.5; c=mix(c,uP3,.8*.5*(1.-erfA(d/(sig*1.41421))));
+    float cov=clamp(.5-d,0.,1.);
+    vec2 h0=bc-vec2(rr*.25,rr*.35), cd=bc-h0, pd=p-h0; float r0=rr*.05, dr=rr*1.25-r0, A=dot(cd,cd)-dr*dr, B=dot(pd,cd)+r0*dr, C=dot(pd,pd)-r0*r0;
+    float t=(B-sqrt(max(0.,B*B-A*C)))/A; vec3 body=grad4(t,vec4(uP3,1.),vec4(uP2,1.),vec4(uP1,1.),vec4(uP1,1.),.45,.85).rgb;
+    c=mix(c,body,cov);
+    vec2 L0=orbLines(p,bc.y,rr,0.), L1=orbLines(p,bc.y,rr,1.);
+    c=mix(c,uP3,.35*boxCov(L0.x,L0.y)*cov); c=mix(c,vec3(1.),(.22+uHigh*.25)*boxCov(L1.x,L1.y)*cov);
+    c=mix(c,uP1,.65*clamp(uM*.006-abs(d)+.5,0.,1.)); }
+  o=vec4(c,1.); }`;
 function orbGen(){
   let beats=0, shapeI=0, palI=0, palT=1, palFrom=null, R=0, wob=0, ph=0, bub=null;
   return { draw(g,w,h,c){
@@ -2263,6 +2314,11 @@ function orbGen(){
     const P=curPal();
     R+=(M*(.3+A.bass*.09+A.level*.04)-R)*Math.min(1,c.dt*8); wob+=(A.mid-wob)*Math.min(1,c.dt*4); ph+=c.dt*(.4+A.level)*(.5+c.speed);
     const cx=w/2+Math.sin(ph*.3)*M*.02, cy=h/2+Math.cos(ph*.23)*M*.02;
+    if (!genClassic()&&GLX.gl){ if (shape==='bubbles'&&!bub) bub=[[.2,.18,.55],[.78,.15,.6],[.5,.45,.62],[.15,.7,.5],[.82,.68,.58],[.45,.9,.5]];
+      const B=new Float32Array(24); if (bub) bub.forEach((b,i)=>{ B[i*4]=w*(.15+.7*b[0])+Math.sin(ph*.5+i)*M*.03; B[i*4+1]=h*(.12+.76*b[1])+Math.cos(ph*.4+i*2)*M*.03; B[i*4+2]=R*b[2]*(1+A.bass*.25*((i%2)?1:.5)); });
+      const r=GLX.run('orbs',ORB_FS,w,h,{uWH:[w,h], uC:[cx,cy], uShape:Math.max(0,ORB_SHAPES.indexOf(shape)), uR:R, uWob:wob, uPh:ph, uM:M, uBub:{v4:B},
+        uP0:nlRGB(P[0]), uP1:nlRGB(P[1]), uP2:nlRGB(P[2]), uP3:nlRGB(P[3]), uBass:A.bass, uHigh:A.high, uLevel:A.level});
+      if (r){ g.canvas.__direct=r.__glTarget.tex; return; } }
     g.fillStyle=P[0]; g.fillRect(0,0,w,h);
     // outline of the current shape
     const path=new Path2D();
@@ -2758,6 +2814,17 @@ function stickerGen(){
   }}; }
 
 /* ---- Voxel relief: an isometric block terrain; bass lifts it, beats send ripples out from the centre ---- */
+const VOX_FS=`
+uniform vec2 uWH; uniform float uN,uTw,uTh,uX0,uY0; uniform vec3 uBgc,uTop,uLeft,uRight,uPeak;
+void main(){ vec2 p=vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y)/uRes*uWH; int n=int(uN); float k=floor((p.x-uX0)/uTw); vec3 c=uBgc;
+  for (int d=2*n-2; d>=0; d--){ float m=mod(k+float(d),2.)<.5?k:k+1.; float i=(float(d)+m)*.5, j=(float(d)-m)*.5;
+    if (i<0.||j<0.||i>=uN||j>=uN) continue;
+    float z=texelFetch(uTex,ivec2(int(i),int(j)),0).r, x=uX0+m*uTw, dx=p.x-x, Yb=uY0+float(d)*uTh, Y=Yb-z, e=uTh*(1.-abs(dx)/uTw);
+    if (e<0.||p.y<Y-e||p.y>Yb+e) continue;
+    float q=min(3.,floor(z/(uTh*10.)*4.)), kk=q/3.*.6;
+    c= p.y<Y+e ? mix(uTop,uPeak,kk) : dx<0. ? mix(uLeft,uPeak,kk*.5) : mix(uRight,uPeak,kk*.35); break; }
+  o=vec4(c,1.); }`;
+let VOX_TEX=null;
 function voxelGen(){
   const st={i:0}; let t=0, rings=[];
   return { draw(g,w,h,c){
@@ -2772,6 +2839,11 @@ function voxelGen(){
       z=(z+1.9)*.5*(1.2+A.level*1.6+A.bass*1.2);
       const dc=Math.hypot(i-n/2,j-n/2); for (const r of rings) z+=r.a*2.2*Math.exp(-Math.pow((dc-r.r)/1.6,2))*(1-r.r/(n*1.2));
       Z[j*n+i]=Math.max(0,Math.round(z*z*1.6))*step; }
+    if (!genClassic()&&GLX.gl){ const gl=GLX.gl; if (!VOX_TEX){ VOX_TEX=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,VOX_TEX);
+        for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b); }
+      gl.bindTexture(gl.TEXTURE_2D,VOX_TEX); gl.pixelStorei(gl.UNPACK_ALIGNMENT,1); gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,n,n,0,gl.RED,gl.FLOAT,Z); gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
+      const r=GLX.run('vox',VOX_FS,w,h,{uWH:[w,h], uN:n, uTw:tw, uTh:th, uX0:x0, uY0:y0, uBgc:nlRGB(sty.bg), uTop:nlRGB(sty.top), uLeft:nlRGB(sty.left), uRight:nlRGB(sty.right), uPeak:nlRGB(sty.peak)}, VOX_TEX);
+      if (r){ g.canvas.__direct=r.__glTarget.tex; return; } }
     const lv=4, faces=['top','left','right'];
     for (let d=0;d<=2*(n-1);d++){
       const P=faces.map(()=>Array.from({length:lv},()=>new Path2D()));
@@ -2868,8 +2940,57 @@ NL_STYLES.cloud={
   'Ember':     {bg:[8,2,0], ink:[255,150,60], inv:false},
   'Negative':  {bg:[244,242,236], ink:[18,18,18], inv:true},
 };
+const CLOUD_VS=`#version 300 es
+precision highp float;
+layout(location=1) in vec3 aS0; layout(location=2) in vec3 aS1; layout(location=3) in vec3 aS2; layout(location=4) in vec3 aS3;
+layout(location=5) in vec4 aL; layout(location=6) in vec2 aJ;
+uniform float uFrom,uShape,uE,uT,uLagSpan,uFold,uBurst,uJit,uCy,uSy,uCp,uSp,uS,uAdd; uniform vec2 uWH;
+out float vA;
+vec3 pick(float k){ return k<.5?aS0:k<1.5?aS1:k<2.5?aS2:aS3; }
+void main(){ vec3 a=pick(uFrom), b=pick(uShape), q=a+(b-a)*uE; float x=q.x, y=q.y, z=q.z, tt=uT-aL.x*uLagSpan, ph=aL.y;
+  x+=uFold*.22*sin(y*3.1+tt*1.3); y+=uFold*.18*sin(z*2.7-tt*1.1+ph*.2); z+=uFold*.25*sin(x*2.3+tt*.9);
+  if (uBurst>.01){ float k=uBurst*(.4+aL.x); x*=1.+k*.8; y*=1.+k*.8; z*=1.+k*.8; x+=aL.z*k*.25; y+=aL.w*k*.25; }
+  if (uJit>0.){ x+=sin(aJ.x+uT*40.)*uJit; y+=cos(aJ.y+uT*37.)*uJit; }
+  float x1=x*uCy+z*uSy, z1=-x*uSy+z*uCy, y1=y*uCp-z1*uSp, z2=y*uSp+z1*uCp, pz=1./(3.-z2);
+  float px=floor(uWH.x*.5+x1*uS*1.9*pz), py=floor(uWH.y*.5-y1*uS*1.9*pz);
+  vA=uAdd*(.6+.8*pz); gl_PointSize=1.;
+  gl_Position = (px<0.||py<0.||px>=uWH.x||py>=uWH.y) ? vec4(2.,2.,2.,1.) : vec4((px+.5)/uWH.x*2.-1., (uWH.y-py-.5)/uWH.y*2.-1., 0., 1.); }`;
+const CLOUD_PT=`#version 300 es
+precision highp float; in float vA; out vec4 o; void main(){ o=vec4(vA,0.,0.,1.); }`;
+const CLOUD_DECAY=`#version 300 es
+precision highp float; uniform sampler2D uPrev; uniform float uKeep; out vec4 o; void main(){ o=vec4(texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).r*uKeep,0.,0.,1.); }`;
+const CLOUD_SHOW=`
+uniform vec3 uBgc,uInk; void main(){ float v=texelFetch(uTex,ivec2(gl_FragCoord.xy),0).r, i=floor(min(v,255.)), f=pow(i/255.,.8); o=vec4(floor(mix(uBgc,uInk,f))/255.,1.); }`;
+/* GPU side of Point cloud: specks are points in one buffer; the trail lives in two float targets */
+function cloudGPU(N,SH,LAG,U,V,NS){
+  const G=EM.gl, gl=G.gl; if (!gl||!gl.getExtension('EXT_color_buffer_float')) return null;
+  const mk=(w,h)=>{ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
+    for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
+    const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+    const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE; gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    return ok?{fb,tex:t,w,h}:null; };
+  const L=new Float32Array(N*4), J=new Float32Array(N*2);
+  for (let i=0;i<N;i++){ L[i*4]=LAG[i]; L[i*4+1]=U[i]*.5+V[i]*.3; L[i*4+2]=Math.sin(i*12.9898); L[i*4+3]=Math.sin(i*78.233); J[i*2]=(i*3.7)%6.283185307179586; J[i*2+1]=(i*5.3)%6.283185307179586; }
+  const vao=gl.createVertexArray(); gl.bindVertexArray(vao);
+  const b1=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b1); gl.bufferData(gl.ARRAY_BUFFER,SH,gl.STATIC_DRAW);
+  for (let k=0;k<4;k++){ gl.enableVertexAttribArray(1+k); gl.vertexAttribPointer(1+k,3,gl.FLOAT,false,NS*12,k*12); }
+  const b2=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b2); gl.bufferData(gl.ARRAY_BUFFER,L,gl.STATIC_DRAW); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5,4,gl.FLOAT,false,0,0);
+  const b3=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b3); gl.bufferData(gl.ARRAY_BUFFER,J,gl.STATIC_DRAW); gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6,2,gl.FLOAT,false,0,0);
+  gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER,null);
+  let T=[null,null], cur=0;
+  return { step(W,H,U2,keep,sty){
+    if (!T[0]||T[0].w!==W||T[0].h!==H){ T=[mk(W,H),mk(W,H)]; if (!T[0]||!T[1]) return null; }
+    const a=T[cur], b=T[1-cur]; cur=1-cur;
+    G.draw(G.program('cloud-decay',CLOUD_DECAY), b, {uKeep:keep}, {uPrev:a.tex});
+    const P=G.program('cloud-pt',CLOUD_PT,CLOUD_VS); gl.useProgram(P.p);
+    for (const k in U2){ const l=P.u[k]; if (l==null) continue; const v=U2[k]; if (typeof v==='number') gl.uniform1f(l,v); else gl.uniform2f(l,v[0],v[1]); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,b.fb); gl.viewport(0,0,W,H); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
+    gl.bindVertexArray(vao); gl.drawArrays(gl.POINTS,0,N); gl.bindVertexArray(null); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    return GLX.run('cloudshow',CLOUD_SHOW,W,H,{uBgc:sty.bg, uInk:sty.ink}, b.tex); } };
+}
 function cloudGen(){
   const st={i:0}; let N=0, U=null, V=null, LAG=null, SH=null, acc=null, img=null, cv=null, cx=null, W=0, H=0, lut=null, lutKey='';
+  let gpu=undefined;
   let t=0, yaw=0, pitch=.35, shape=0, shapeT=1, from=0, beats=0, burst=0, fold=0;
   const NS=4;
   function base(k,u,v,o){ // the four surfaces, all roughly unit size
@@ -2894,7 +3015,11 @@ function cloudGen(){
     burst*=Math.pow(.05,c.dt); shapeT=Math.min(1,shapeT+c.dt*.5); fold+=((.25+A.bass*1.1)-fold)*Math.min(1,c.dt*4);
     const e=shapeT*shapeT*(3-2*shapeT);
     // fade the old specks: low decay = long streaks; loud passages keep more trail
-    const keep=Math.min(.93,.72+A.level*.15+c.speed*.08); for (let i=0;i<acc.length;i++) acc[i]*=keep;
+    const keep=Math.min(.93,.72+A.level*.15+c.speed*.08);
+    if (!genClassic()&&GLX.gl){ if (gpu===undefined) gpu=cloudGPU(N,SH,LAG,U,V,NS);
+      if (gpu){ const r=gpu.step(rw,rh,{uFrom:from, uShape:shape, uE:e, uT:t, uLagSpan:.6+A.level*.9, uFold:fold, uBurst:burst, uJit:A.high*.012, uCy:Math.cos(yaw), uSy:Math.sin(yaw), uCp:Math.cos(pitch), uSp:Math.sin(pitch), uS:Math.min(rw,rh)*.42, uAdd:(NL_COARSE?70:46)*(1+A.high*.6)*(sc<1?1.3:1), uWH:[rw,rh]}, keep, sty);
+        if (r){ g.canvas.__direct=r.__glTarget.tex; return; } } }
+    for (let i=0;i<acc.length;i++) acc[i]*=keep;
     const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch), S=Math.min(W,H)*.42, ox=W/2, oy=H/2;
     const add=(NL_COARSE?70:46)*(1+A.high*.6)*(sc<1?1.3:1), lagSpan=.6+A.level*.9, jit=A.high*.012;
     for (let i=0;i<N;i++){ const a=(i*NS+from)*3, b=(i*NS+shape)*3;
@@ -6144,7 +6269,9 @@ const gc=document.createElement('canvas'); gc.width=480; gc.height=360; const gx
 let src={type:'gen', name:'orbs', el:gc, w:480, h:360};
 let camStream=null, img=null, resetMotion=true;
 
+EM.state.define('as.demo','orbs',{label:'Demo picture'});   // 'none' = no demo: the synth picture stays black until you load something
 const GENS={
+  none:{label:'No demo (blank)', draw(){ gx.fillStyle='#000'; gx.fillRect(0,0,480,360); }},
   orbs:{label:'Demo · Orbs', draw(t){
     gx.fillStyle='#05060a'; gx.fillRect(0,0,480,360);
     for (let i=0;i<7;i++){ const x=240+200*Math.sin(t*(.13+i*.05)+i*2.1), y=180+150*Math.sin(t*(.17+i*.035)+i*1.3), r=18+14*Math.sin(t*.4+i);
@@ -6180,7 +6307,7 @@ $('demoSel').onchange=e=>{ if(e.target.value) useGen(e.target.value); };
 
 function stopCam(){ if (camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream=null; } $('camBtn').classList.remove('on'); }
 function setSrcName(s){ $('srcName').textContent='Source: '+s; }
-function useGen(k){ stopCam(); vid.pause(); src={type:'gen',name:k,el:gc,w:480,h:360}; resetMotion=true; setSrcName(GENS[k].label.replace('Demo · ','')+' (demo)'); $('vidRow').style.display='none'; $('demoSel').value=k; }
+function useGen(k){ if (!GENS[k]) k='orbs'; if (EM.state.get('as.demo')!==k) EM.state.set('as.demo',k); stopCam(); vid.pause(); src={type:'gen',name:k,el:gc,w:480,h:360}; resetMotion=true; setSrcName(k==='none'?'nothing loaded (no demo)':GENS[k].label.replace('Demo · ','')+' (demo)'); $('vidRow').style.display='none'; $('demoSel').value=k; }
 function useImage(file){
   const u=URL.createObjectURL(file); const im=new Image();
   im.onload=()=>{ stopCam(); vid.pause(); src={type:'image',name:file.name,el:im,w:im.naturalWidth,h:im.naturalHeight}; resetMotion=true; setSrcName(file.name); $('vidRow').style.display='none'; $('demoSel').value=''; };
@@ -6194,7 +6321,7 @@ function useVideo(file){
   vid.play().catch(()=>{}); $('vidRow').style.display=''; $('vidPlay').textContent='⏸ Pause video'; $('demoSel').value='';
 }
 async function useCam(){
-  if (camStream){ useGen('orbs'); return; }
+  if (camStream){ useGen(EM.state.get('as.demo')); return; }
   try{
     camStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:(window.EM_facing||'user')},audio:false});
     vid.src=''; vid.srcObject=camStream; vid.muted=true; await vid.play();
@@ -6799,7 +6926,8 @@ $('midiOut').onchange=e=>{ if (midiOut&&A){ for (const m of A.midiPad) midiSend(
 /* ============================================================
    Boot
    ============================================================ */
-load(); syncUI(); renderScenes(); useGen('orbs');
+load(); syncUI(); renderScenes(); useGen(EM.state.get('as.demo'));
+EM.state.on('as.demo',v=>{ if (src.type==='gen'&&src.name!==v&&GENS[v]) useGen(v); });   // settings restored later, scenes, or another tab
 /* offline render: a fresh copy of the synth in the render's context, playing if the synth was running; the live one is put back after */
 let offSave=null;
 EM.audio.offlineHook({
@@ -6809,7 +6937,7 @@ EM.audio.offlineHook({
   exit(){ if (!offSave) return; A=offSave.A; running=offSave.running; offSave=null; EV.length=0; } });
 return {
   S, F, PUL, PRESETS, acv, get running(){ return running; }, isRunning:()=>running,
-  startStop, tick, events, offStep(){ schedule(); }, drawSource, tap, randomize, snapshot, applyState, syncUI, save, toggleWav, wavOn:()=>EM.recorder.captureOn, useCam,
+  startStop, tick, events, offStep(){ schedule(); }, drawSource, isBlank:()=>src.type==='gen'&&src.name==='none', tap, randomize, snapshot, applyState, syncUI, save, toggleWav, wavOn:()=>EM.recorder.captureOn, useCam,
   setLook(v){ S.p.look=clamp(+v); save(); }, onParam, A:()=>A, out, ox, F_:F, V, TARGETS, FEATURES, DEF_P, defMaps, get src(){ return src; }, useGen, loadFile, GENS,
   /* for the Cartesian sequencer: take over a voice and play it */
   seq:{ take(w){ if (typeof w==='string') w={lead:w==='lead',pad:w==='pad',drums:w==='drums'}; seqTake.lead=!!w.lead; seqTake.pad=!!w.pad; seqTake.drums=!!w.drums; seqOpen=seqTake.lead||seqTake.pad||seqTake.drums;
@@ -9027,7 +9155,7 @@ EM.uiVisuals = function(root){
   const sources=section('Sources',{color:'blu',key:'sources',sub:'Pictures, videos and generative looks. The music cuts between them.'},
     row(button('+ Images / videos',addMedia), button('Clear',()=>{ while(EM.sources.pool.length) EM.sources.remove(EM.sources.pool[0]); savePool(); renderPool(); })),
     row(genSel, button('Add look',()=>{ EM.sources.addGen(genSel.value); savePool(); renderPool(); }), button('Add all',()=>{ for (const n in EM.GEN.GENS) if (!EM.sources.pool.some(m=>m.name===n)) EM.sources.addGen(n); savePool(); renderPool(); })),
-    row(toggle('gen.classic',{label:'Classic looks',title:'Liquid light and Spiral blocks drawn the old way, on the processor (slower)'})),
+    row(toggle('gen.classic',{label:'Classic looks',title:'Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud drawn the old way, on the processor (slower)'})),
     poolEl, lookSettings);
 
   const editing=section('Editing',{key:'editing'}, grid(select('vis.cutMain'), select('vis.cutOvl'), select('vis.order'), select('vis.blend'), slider('vis.fadeLen',{label:'Crossfade length',unit:'s'})));
@@ -9862,7 +9990,7 @@ EM.dice = (function(){
     sources(){ // a fresh set of 3-5 generative looks (your own pictures and videos stay)
       const names=Object.keys(EM.GEN.GENS).filter(n=>n!=='Synth picture'), pool=EM.sources.pool;
       for (const m of pool.filter(m=>m.type==='gen'&&!m.vs)) EM.sources.remove(m);
-      const n=3+Math.floor(Math.random()*3), got=new Set(); if (coin(.4)) got.add('Synth picture');
+      const n=3+Math.floor(Math.random()*3), got=new Set(); if (coin(.4)&&!(EM.AS&&EM.AS.isBlank&&EM.AS.isBlank())) got.add('Synth picture');
       while (got.size<n) got.add(pick(names)); for (const g of got) EM.sources.addGen(g);
       S.set('vis.genPool',[...got]); if (EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); },
     editing(){ S.set('vis.cutMain',pick(['1','2','2','4','4','8','onset'])); S.set('vis.cutOvl',pick(['2','4','8','16'])); S.set('vis.order',pick(Object.keys(S.meta('vis.order').options||{random:1})));
@@ -10577,7 +10705,7 @@ EM.tour = (function(){
       {el:'[data-path="synth.p#ovl"]',t:'The score on screen',b:`<p>Shows the scan line and the notes over the picture; <em>…and in recordings</em> burns it into recorded video.</p>`}]},
     sound:{name:'Sound tab',sub:'The synth that reads a picture',steps:[
       {el:'#as-startBtn',t:'Start the sound',b:`<p>Starts the synth. <em>Presets</em> next to it load a sound only; <em>Random sound</em> rolls a new one.</p>`},
-      {el:'#as-mediaFile',t:'Its own picture',b:`<p>Give the synth an image, a video, the webcam or a demo to read. In the loop, <em>Synth looks at</em> mixes this with the visuals.</p>`},
+      {el:'#as-mediaFile',t:'Its own picture',b:`<p>Give the synth an image, a video, the webcam or a demo to read. Pick <em>No demo (blank)</em> in the demo menu if you'd rather see nothing until you load something; it's remembered. In the loop, <em>Synth looks at</em> mixes this with the visuals.</p>`},
       {el:'#as-keySel',t:'Key, scale and tempo',b:`<p>Everything plays in this key and scale, at this tempo. <em>Tap</em> sets the tempo by hand.</p>`},
       {el:'[data-mod="arp"]',t:'Voices',b:`<p>Score, pad, spectral scanner, drums and texture each have an on switch, a sound and mappings: which picture feature moves which setting. The illi voices (Glide lead, Dark tape, Sub boom, Beatfreaq dust…) are in the Sound menus.</p>`},
       {el:'[data-sec="sampler"]',t:'Sampler',b:`<p>One sampler for sound and video: the next tour shows it.</p>`},
@@ -10715,7 +10843,7 @@ EM.tour = (function(){
       {el:'[data-unit="spec-pitch"]',t:'Partials',b:`<p><em>Shift</em> moves every partial, <em>Stretch</em> spreads them apart into bells or squeezes them together, <em>Tilt</em> darkens or brightens, <em>Partials kept</em> leaves only the loudest peaks, and the <em>gate</em> removes the quiet ones.</p>`},
       {el:'[data-learn="random-spec"]',t:'Randomize',b:`<p>A new spectral sound, switched on, sometimes with a mod link on Shift or Smear. <em>R</em> on Sound and <em>Shift+R</em> can bring it in too.</p>`}]},
     visuals:{name:'Visuals',sub:'Sources, cuts and effects',steps:[
-      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light and Spiral blocks back to the older, slower way.</p>`},
+      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud back to the older, slower way.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
       {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings, and a <em>Patches</em> menu that saves that section's settings under a name and loads them back without touching the rest of the rig (Chaos Conductor can load patches too).</p>`},
