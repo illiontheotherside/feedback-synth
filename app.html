@@ -367,6 +367,7 @@ body.rack-flipped{overflow:hidden}
 .gpstream{display:block;width:100%;height:56px;margin:6px 0;border-radius:3px;box-shadow:inset 0 0 0 1px #0006}
 .pllane{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:6px 0}.pllane button{padding:6px 0;font-family:var(--mono,monospace)}
 
+.bwdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 8px #7fd4ff;margin-right:8px;vertical-align:middle}.bwstates button{font-size:12px;padding:4px 8px}.bwstates button.on{outline:2px solid #7fd4ff}.bwdesc{font-size:12px;opacity:.8;margin:4px 0}.bwbands button{font-size:12px;padding:4px 8px}
 .pvread{font:600 14px var(--mono,'Share Tech Mono',monospace);color:#ffb347;background:#0b0b0a;padding:6px 10px;border-radius:3px;margin:6px 0;box-shadow:inset 0 0 0 1px #0008}
 </style></head>
 <body>
@@ -5403,9 +5404,9 @@ EM.fe = (function(){
   S.define('fe.skip',[],{label:'Leave alone'});
   S.define('fe.dur','auto',{label:'Piece length',options:{auto:'Short (about 40 bars)','1':'1 minute','2':'2 minutes','3':'3 minutes','5':'5 minutes','8':'8 minutes','10':'10 minutes','15':'15 minutes','20':'20 minutes','30':'30 minutes'}});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^bw|^random-bw/,'bw'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -5413,7 +5414,7 @@ EM.fe = (function(){
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
 
   /* what can be switched on and off: [path(#key), label] */
-  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],['poly.on','Shapeshifter voice'],['pv.on','Pitch & voice'],['gp.ns.on','Note streams'],['gp.mut.on','Mutator'],['dist.on','Drive matrix'],['move.on','Movement'],['space.echo.freeze','Echo freeze'],
+  function devices(){ const L=[['loop','The loop (synth + track)'],['gran.on','Granular'],['gran.freeze','Granular freeze'],['wcv.on','West coast voice'],['wcv.drone','Voice drone'],['phys.on','Physical voice'],['poly.on','Shapeshifter voice'],['pv.on','Pitch & voice'],['bw.on','Brainwave synchronizer'],['gp.ns.on','Note streams'],['gp.mut.on','Mutator'],['dist.on','Drive matrix'],['move.on','Movement'],['space.echo.freeze','Echo freeze'],
     ['spec.on','Spectral'],['spec.freeze','Spectral freeze'],['space.flt.on','Spread filter'],['space.echo.on','Tape echo'],['space.tex.on','Texturizer']];
     for (let i=1;i<=4;i++) L.push(['seq.s'+i+'.on','Sequencer '+i]);
     for (let i=1;i<=6;i++) L.push(['smp.s'+i+'#mute','Sampler '+i+' mute']);
@@ -5461,7 +5462,7 @@ EM.fe = (function(){
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
-  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','poly.on':'random-poly','pv.on':'random-pv','gp.ns.on':'random-gp-ns','gp.mut.on':'random-gp-mut','dist.on':'random-dist','move.on':'random-move','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
+  function improvise(){ const on=devices().filter(([k])=>k!=='loop'&&isOn(k)).map(([k])=>k), dice={'gran.on':'random-gran','wcv.on':'random-wcv','phys.on':'random-phys','poly.on':'random-poly','pv.on':'random-pv','bw.on':'random-bw','gp.ns.on':'random-gp-ns','gp.mut.on':'random-gp-mut','dist.on':'random-dist','move.on':'random-move','spec.on':'random-spec','vis.key#on':'random-key','vis.warp#on':'random-warp','vis.col#on':'random-colour','vis.fs#on':'random-fs','vx.on':'random-vmix'};
     const opts=on.map(k=>dice[k]).filter(Boolean).concat(['cut-main','cut-ovl']).filter(k=>!skipped({t:'press',k})); if (opts.length) press(opts[Math.floor(rnd()*opts.length)]); }
   function tick(now){
     if (!playing) return; if (EM.audio.isOffline && !(EM.offline&&EM.offline.on)) return;   // between the render's setup and its first frame
@@ -5500,7 +5501,7 @@ EM.fe = (function(){
     S.set('fe.steps',a.concat(steps().slice(n()))); }
   /* Compose: a whole piece shaped like a set: intro, build, peak, break, build again, finale, outro */
   function compose(){
-    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['poly.on','random-poly'],['pv.on','random-pv'],['dist.on','random-dist'],['move.on','random-move'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
+    const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['poly.on','random-poly'],['pv.on','random-pv'],['bw.on','random-bw'],['dist.on','random-dist'],['move.on','random-move'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
         ...[1,2,3,4].map(i=>['seq.s'+i+'.on','random-cart-'+i])].filter(([k])=>S.meta(k.split('#')[0]));
     const VIS=[['vis.warp#on','random-warp'],['vis.col#on','random-colour'],['vis.key#on','random-key'],['vis.fs#on','random-fs'],['vis.fx.vfb#on','random-modules']].filter(([k])=>S.meta(k.split('#')[0]));
     const MO=EM.moods, mood=MO?MO.resolve(S.get('fe.mood')):'none', MD=MO&&MO.get(mood);
@@ -5702,6 +5703,26 @@ EM.moods = (function(){
       style:{'gp.ns.on':true,'gp.ns.walk':rr(0,.35),'gp.ns.chord':false,'gp.ns.range':rr(9,14,0),'gp.ns.target':one('phys','poly'),'gp.ns.da':rr(.2,.6),'gp.ns.db':rr(.1,.4),'gp.ns.dc':rr(0,.3),
         'phys.model':one('bow','pluck','strike'),'phys.mat':one('wood','metal','plate'),'phys.stretch':rr(0,.4),'poly.eng':one('choir','fm'),'space.tex.morph':rr(0,.15),'space.tex.mix':rr(.2,.4),'pl.bm.on':false}},
   };
+  /* States of consciousness (the Brainwave synchronizer's states, one mood each): the synchronizer leads, the music stays out of its way. */
+  const CALM=['dist.on','seq.*','wcv.on','pv.on','spec.on'];
+  const ST={
+    sleep:['Deep sleep',[44,56],['pentatonic major','lydian'],null,.05,'dream',{'poly.eng':'shape','poly.att':rr(2,3),'poly.rel':rr(3,5),'poly.cut':rr(.2,.35),'space.tex.decay':rr(.9,.98)}],
+    nap:['Power nap',[56,72],['major','pentatonic major'],null,.12,'film',{'poly.eng':'choir','poly.att':rr(1,2),'phys.mat':'glass'}],
+    hypna:['Hypnagogia',[50,64],['lydian','whole tone'],null,.1,'dream',{'gran.size':rr(.7,1),'gran.dens':rr(.3,.6),'space.echo.wob':rr(.4,.8),'phys.rain':rr(.1,.3)}],
+    lucid:['Lucid dreaming',[52,66],['lydian','dorian'],null,.15,'dream',{'poly.eng':'choir','poly.vowel':rr(.4,1),'gran.size':rr(.6,1),'space.echo.pp':1,'phys.mat':one('bell','glass')}],
+    med:['Deep meditation',[48,60],['pentatonic minor','pentatonic major'],null,.08,'film',{'phys.model':'strike','phys.mat':one('bell','gong','bottle'),'phys.decay':rr(.85,.97),'poly.eng':'choir'}],
+    trance:['Shamanic trance',[108,128],['pentatonic minor','phrygian'],{x:.15,y:.05,chaos:.02,swing:0},.4,'tape',{'phys.model':'strike','phys.mat':'skin','gp.bass.on':false,'space.tex.mix':rr(.2,.35)}],
+    obe:['Out of body',[40,54],['whole tone','lydian'],null,.06,'dream',{'gran.size':rr(.85,1),'gran.dens':rr(.5,.9),'move.mode':'phaser','move.rate':rr(.02,.06),'space.tex.decay':rr(.92,.99)}],
+    calm:['Calm and relaxed',[60,76],['major','pentatonic major'],null,.18,'vinyl',{'poly.eng':'shape','phys.model':'pluck','phys.mat':'wood','move.mode':'chorus'}],
+    stress:['Stress relief',[56,70],['major','lydian'],null,.12,'film',{'poly.eng':'choir','poly.att':rr(1.5,2.5),'space.tex.mix':rr(.35,.5),'phys.mat':'glass'}],
+    flow:['Creative flow',[70,90],['dorian','mixolydian'],{x:.3,y:.1,chaos:.05,swing:.2},.3,'vinyl',{'pl.arp.on':true,'pl.arp.target':'phys','pl.arp.pat':'updown','phys.model':'pluck','gp.ns.on':true}],
+    focus:['Focused study',[74,90],['minor','dorian'],{x:.35,y:.08,chaos:.02,swing:.15},.3,'vinyl',{'pl.arp.on':true,'pl.arp.target':'poly','pl.arp.rate':'0.5','poly.eng':'fm','poly.att':rr(.05,.2)}],
+    alert:['Wide awake',[110,124],['major','mixolydian'],{x:.55,y:.2,chaos:.05,swing:.05},.55,'tape',{'pl.arp.on':true,'pl.arp.rate':'0.25','poly.eng':'shape','gp.bass.on':true}],
+    insight:['Insight',[90,110],['lydian','major'],null,.3,'dream',{'phys.model':'strike','phys.mat':one('glass','bell'),'phys.rain':rr(.2,.5),'gp.ns.on':true,'gp.ns.target':'phys','space.echo.pp':1}],
+    ground:['Grounded presence',[54,66],['pentatonic minor','dorian'],null,.12,'film',{'poly.eng':'shape','poly.cut':rr(.2,.4),'phys.model':'bow','phys.mat':'wood','space.tex.mix':rr(.2,.35)}]};
+  for (const [k,[n,bpm,sc,beat,en,look,st]] of Object.entries(ST)) M['st_'+k]={name:'State · '+n,bpm,sc,beat,energy:en,slow:beat?2:3,look,
+    prefer:['bw.on','space.tex.on','poly.on','phys.on','gran.on','space.echo.on','move.on'],avoid:beat?CALM:CALM.concat('pl.bm.on'),
+    style:Object.assign({'bw.state':k,'bw.on':true},beat?{}:{'pl.bm.on':false},st)};
   const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).map(([k,m])=>({[k]:m.name})));
   S.define('fe.mood','none',{label:'Mood',options:OPTS});
   const get=k=>M[k]||null;
@@ -6814,7 +6835,7 @@ EM.synthLoop = (function(){
     EM.synth.onState(on=>{ go.textContent=on?'■ Stop the loop':'▶ Start the loop'; go.classList.toggle('on',on); });
   }
   const S2=k=>EM.state.get(k);
-  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (EM.state.get('pv.on')||Math.random()<.1)) EM.pv.randomize(); if (EM.poly && (EM.state.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (EM.state.get('gp.ns.on')||Math.random()<.2)) EM.genplay.randomize(); if (EM.fx && (EM.state.get('dist.on')||EM.state.get('move.on')||Math.random()<.25)) EM.fx.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
+  function random(){ EM.scenes.randomizeVisuals(); if (EM.dice){ if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.25) EM.dice.looks(); } AS.randomize(); if (EM.uiMod) EM.uiMod.randomizeMods(); if (EM.gran && (EM.state.get('gran.on')||Math.random()<.35)) EM.gran.randomize(); if (EM.cart) EM.cart.randomizeAll(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (EM.state.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (EM.state.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (EM.state.get('pv.on')||Math.random()<.1)) EM.pv.randomize(); if (EM.bw && EM.state.get('bw.on')) EM.bw.randomize(); if (EM.poly && (EM.state.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (EM.state.get('gp.ns.on')||Math.random()<.2)) EM.genplay.randomize(); if (EM.fx && (EM.state.get('dist.on')||EM.state.get('move.on')||Math.random()<.25)) EM.fx.randomize(); if (EM.spec && (EM.state.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.2) EM.kit.randomize(); if (EM.rack && Math.random()<.15) EM.rack.randomize(); if (EM.char){ if (S2('char.on')||Math.random()<.2) EM.char.rand.char(); if (S2('gate.on')||Math.random()<.12) EM.char.rand.gate(); } if (EM.vocoder && (S2('voc.on')||Math.random()<.1)) EM.vocoder.randomize(); AS.setLook(+(.6+Math.random()*.4).toFixed(2)); }
 
   function init(L){
     L.panes.sound.innerHTML=EM.SOUND_TAB_HTML;
@@ -8745,6 +8766,109 @@ EM.pv = (function(){
   return { ensure, randomize, SRC:SRC_, get info(){ return info; } };
 })();
 
+/* ---- audio/brainwave.js ---- */
+/* Electric Mountain · audio/brainwave.js — Brainwave synchronizer (after Cool Edit Pro's Brainwave Synchronizer).
+   Two jobs, like the original: it can make its own beat tones (binaural: left and right a few Hz apart, best on headphones;
+   monaural: both mixed; isochronic: one tone pulsed on and off), and it can take any sound on the console and swing it
+   between your ears at the beat rate (Intensity). The beat rate can travel over a journey, e.g. alpha down to theta over
+   20 minutes. Writes a 'Brainwave pulse' mod source so the picture can breathe with it. Worklet 'em-bw'; strip 'bw' after the master. */
+EM.bw = (function(){
+  const S=EM.state, D=(p,v,m)=>S.define('bw.'+p,v,m), G=k=>S.get('bw.'+k);
+  const BANDS={delta:['Delta · deep sleep',2],theta:['Theta · dreaming, meditation',6],alpha:['Alpha · calm, awake',10],beta:['Beta · focus',18],gamma:['Gamma · peak attention',40]};
+  const SRC_={none:'Nothing (tones only)',track:'Track',mic:'Mic',phys:'Physical voice',poly:'Shapeshifter voice',wcv:'West coast voice',gran:'Granular',smp1:'Sampler 1'};
+  const STRIP={track:'track',mic:'mic',phys:'phys',poly:'poly',wcv:'wcv',gran:'gran',smp1:'smp1'};
+  const JOURNEYS={none:'Hold the beat rate',relax:'Unwind: beta → alpha',med:'Meditate: alpha → theta',sleep:'Sleep: alpha → theta → delta',wake:'Wake up: theta → beta',focus:'Focus: alpha → beta → alpha',state:'The chosen state\'s journey',custom:'From → To (custom)'};
+  D('on',false,{label:'Brainwave synchronizer on'});
+  D('mode','binaural',{label:'Beat tones',options:{binaural:'Binaural (headphones)',monaural:'Monaural (speakers)',iso:'Isochronic pulses',off:'Off (Intensity only)'}});
+  D('beat',10,{min:.5,max:45,step:.1,label:'Beat rate (Hz)'});
+  D('carrier',200,{min:60,max:800,step:1,label:'Carrier pitch (Hz)'}); D('inkey',true,{label:'Carrier in the rig\'s key'});
+  D('tone',.35,{min:0,max:1,step:.01,label:'Tone level'}); D('noise',.15,{min:0,max:1,step:.01,label:'Pink noise bed'});
+  D('src','none',{label:'Sound to synchronize',options:SRC_}); D('int',.5,{min:0,max:1,step:.01,label:'Intensity (swings the sound between your ears)'});
+  D('spin',.3,{min:0,max:1,step:.01,label:'Spin (tones circle your head)'}); D('level',.7,{min:0,max:1.5,step:.01,label:'Level'});
+  D('jy','none',{label:'Journey',options:JOURNEYS}); D('from',10,{min:.5,max:45,step:.1,label:'From (Hz)'}); D('to',4,{min:.5,max:45,step:.1,label:'To (Hz)'});
+  D('mins',20,{min:1,max:60,step:1,label:'Journey length (minutes)'}); D('jend','hold',{label:'At the end',options:{hold:'Stay there',back:'Travel back',loop:'Start again'}});
+  // States of consciousness: each is a beat journey (Hz points, log-spaced), its length, what happens at the end, and the tones that suit it.
+  const STATES={
+    sleep:{n:'Deep sleep',d:'Settles from calm alpha through theta into slow delta and stays there.',path:[10,6,3,1.5],mins:30,end:'hold',mode:'binaural',car:110,noise:.35,spin:.1,tone:.3},
+    nap:{n:'Power nap',d:'Down to theta for a short rest, then back up to alert beta.',path:[12,5,5,14],mins:20,end:'hold',mode:'binaural',car:180,noise:.25,spin:.15,tone:.32},
+    hypna:{n:'Hypnagogia (edge of sleep)',d:'Hovers on the alpha-theta border where images start to appear.',path:[9,7,6.5,7.5,6.5],mins:20,end:'loop',mode:'binaural',car:160,noise:.2,spin:.35,tone:.3},
+    lucid:{n:'Lucid dreaming',d:'Deep theta with short lifts into alpha, to stay aware while dreaming.',path:[8,5,4.5,8,4.5],mins:30,end:'loop',mode:'binaural',car:140,noise:.25,spin:.4,tone:.3},
+    med:{n:'Deep meditation',d:'Alpha slowly down to the steady theta of long sitting practice.',path:[10,7.5,6],mins:20,end:'hold',mode:'binaural',car:136.1,noise:.15,spin:.2,tone:.35},
+    trance:{n:'Shamanic trance',d:'The 4 to 4.5 Hz pulse of trance drumming, isochronic so it works on speakers.',path:[7,4.5],mins:10,end:'hold',mode:'iso',car:110,noise:.15,spin:.5,tone:.4},
+    obe:{n:'Out of body / astral',d:'Deep, still delta-theta border with slow circling tones.',path:[6,3.5],mins:25,end:'hold',mode:'binaural',car:100,noise:.3,spin:.7,tone:.3},
+    calm:{n:'Calm and relaxed',d:'Lets go of busy beta into easy alpha.',path:[16,10],mins:10,end:'hold',mode:'binaural',car:200,noise:.2,spin:.25,tone:.33},
+    stress:{n:'Stress relief',d:'Unwinds beta through alpha toward the edge of theta and rests there.',path:[18,10,8],mins:15,end:'hold',mode:'monaural',car:174,noise:.3,spin:.2,tone:.3},
+    flow:{n:'Creative flow',d:'Rocks gently between alpha and theta, where ideas tend to come.',path:[10,7,10,7],mins:20,end:'loop',mode:'binaural',car:210,noise:.12,spin:.35,tone:.33},
+    focus:{n:'Focused study',d:'Climbs from alpha into the low beta of steady concentration.',path:[10,14,15],mins:25,end:'hold',mode:'iso',car:240,noise:.1,spin:0,tone:.35},
+    alert:{n:'Wide awake and energized',d:'Lifts theta up to high beta, a morning coffee.',path:[6,20],mins:10,end:'hold',mode:'iso',car:300,noise:.08,spin:.1,tone:.38},
+    insight:{n:'Insight / peak awareness',d:'Gamma at 40 Hz, the rhythm linked with moments of insight.',path:[18,40],mins:8,end:'hold',mode:'iso',car:320,noise:.05,spin:.15,tone:.33},
+    ground:{n:'Grounded presence',d:'Holds the 7.8 Hz Schumann rhythm on a low, steady carrier.',path:[7.83,7.83],mins:15,end:'hold',mode:'binaural',car:128,noise:.25,spin:0,tone:.35}};
+  D('state','none',{label:'State of consciousness',options:Object.assign({none:'— choose a state —'},Object.fromEntries(Object.entries(STATES).map(([k,v])=>[k,v.n])))});
+  const PATH={relax:[18,10],med:[10,6],sleep:[10,6,2],wake:[6,18],focus:[10,18,10]};
+
+  const SRC=`
+  class EmBw extends AudioWorkletProcessor{
+    constructor(){ super(); this.p={on:0}; this.pl=0; this.pr=0; this.pb=0; this.b=10; this.c=200; this.pk=[0,0,0,0,0,0,0]; this.rep=0;
+      this.port.onmessage=e=>{ const d=e.data; if (d.p) Object.assign(this.p,d.p); if (d.ack) this.port.postMessage({ack:d.ack}); }; }
+    pink(){ const w=Math.random()*2-1, b=this.pk; b[0]=.99886*b[0]+w*.0555179; b[1]=.99332*b[1]+w*.0750759; b[2]=.969*b[2]+w*.153852; b[3]=.8665*b[3]+w*.3104856; b[4]=.55*b[4]+w*.5329522; b[5]=-.7616*b[5]-w*.016898;
+      const o=b[0]+b[1]+b[2]+b[3]+b[4]+b[5]+b[6]+w*.5362; b[6]=w*.115926; return o*.11; }
+    process(ins,outs){ const I=ins[0], O=outs[0], N=O[0].length; for (const c of O) c.fill(0); const p=this.p; if (!p.on) return true;
+      const sr=sampleRate, TP=2*Math.PI, inL=I&&I[0], inR=I&&(I[1]||I[0]), md=p.mode;
+      for (let i=0;i<N;i++){ this.b+=(p.beat-this.b)*.0005; this.c+=(p.carrier-this.c)*.0005; const b=this.b, c=this.c;
+        this.pb+=b/sr; if (this.pb>=1) this.pb-=1; const ph=TP*this.pb, cs=Math.cos(ph);
+        let l=0, r=0;
+        if (md!=='off'&&p.tone>0){
+          if (md==='iso'){ this.pl+=c/sr; if (this.pl>=1) this.pl-=1; const g=Math.pow(.5+.5*cs,3), s=Math.sin(TP*this.pl)*g; l=r=s; }
+          else { this.pl+=(c-b/2)/sr; this.pr+=(c+b/2)/sr; if (this.pl>=1) this.pl-=1; if (this.pr>=1) this.pr-=1; const a=Math.sin(TP*this.pl), z=Math.sin(TP*this.pr);
+            if (md==='monaural'){ l=r=(a+z)*.5; } else { l=a; r=z; } }
+          if (p.spin>0){ const sp=Math.sin(ph*.25)*p.spin, gl=Math.sqrt(.5*(1-sp)), gr=Math.sqrt(.5*(1+sp)); l*=gl*1.41; r*=gr*1.41; }
+          l*=p.tone*.5; r*=p.tone*.5; }
+        if (p.noise>0){ const n=this.pink()*p.noise*.5*(md==='iso'?.6+.4*(.5+.5*cs):1); l+=n; r+=this.pink()*p.noise*.5; }
+        if (inL){ const x=inL[i], y=inR[i], m=(x+y)*.5, it=p.int, s=cs*it, gl=Math.sqrt(.5*(1-s))*1.41, gr=Math.sqrt(.5*(1+s))*1.41; l+=x*(1-it)+m*it*gl; r+=y*(1-it)+m*it*gr; }
+        O[0][i]=Math.tanh(l*p.level); if (O[1]) O[1][i]=Math.tanh(r*p.level); }
+      return true; }
+  }
+  registerProcessor('em-bw', EmBw);`;
+
+  let node=null, strip=null, ready=null, sent='', conn=null, offSave=null, ph=0, jt=0, jkey='';
+  function ensure(){ if (ready) return ready; ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
+      const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } catch(e){ await ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(SRC)); } finally { URL.revokeObjectURL(url); }
+      node=new AudioWorkletNode(ctx,'em-bw',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});
+      node.port.onmessage=e=>{ const d=e.data; if (d&&d.ack) A.ack(d.ack); };
+      strip=A.strip('bw',{label:'Brainwave',dest:'post'}); node.connect(strip.input); conn=null; sent=''; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); return node; })(); return ready; }
+  function wire(){ const want=G('src'); if (conn&&conn.k===want) return; if (conn){ try{ conn.n.disconnect(node); }catch(e){} conn=null; }
+    if (want==='none') { conn={k:want,n:null}; return; } const st=EM.audio.strips.get(STRIP[want]); if (!st) return; st.input.connect(node); conn={k:want,n:st.input}; }
+  // where the journey is now (Hz), from the elapsed time
+  function path(){ const j=G('jy'); return j==='custom'?[+G('from'),+G('to')]:j==='state'?(STATES[G('state')]||{}).path:PATH[j]; }
+  function journey(){ const pts=path(); if (!pts) return null; const T=Math.max(1,+G('mins'))*60, end=G('jend'); let u=jt/T;
+    if (u>=1){ if (end==='loop'){ jt=0; u=0; } else if (end==='back'){ u=Math.max(0,2-u); if (u===0) jt=2*T; } else u=1; }
+    const s=u*(pts.length-1), i=Math.min(pts.length-2,Math.floor(s)), f=s-i, a=Math.log(pts[i]), b=Math.log(pts[i+1]); return +Math.exp(a+(b-a)*f).toFixed(2); }
+  function carrier(){ let c=+G('carrier'); if (!G('inkey')||!EM.cart) return c; const k=EM.cart.key(), m=69+12*Math.log2(c/440); let best=m, bd=99;
+    for (let o=-1;o<=1;o++){ const base=12*Math.floor((m-k.root)/12)+k.root+12*o; for (const s of k.sc){ const t=base+s, d=Math.abs(t-m); if (d<bd){ bd=d; best=t; } } } return 440*Math.pow(2,(best-69)/12); }
+  function step(now, dt){ dt=Math.min(.25,dt||0);
+    if (G('on')){ const jk=G('jy')+'|'+G('from')+'|'+G('to'); if (jk!==jkey){ jkey=jk; jt=0; } jt+=dt; const jb=journey(); if (jb!=null&&Math.abs(jb-G('beat'))>.04) S.set('bw.beat',jb,'bw'); }
+    const b=+G('beat'); ph=(ph+b*dt)%1; const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (A) A.bwPulse=G('on')?.5+.5*Math.cos(2*Math.PI*ph):0;
+    if (!node){ if (G('on')&&EM.audio.ctx) ensure(); return; } wire();
+    const p={on:G('on')?1:0, carrier:carrier()}; for (const q of ['mode','beat','tone','noise','int','spin','level']) p[q]=G(q); p.int=G('src')==='none'?0:p.int;
+    const js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); } }
+  EM.loop.add('bw', step, {phase:13});
+  if (EM.mod&&EM.mod.PLY) EM.mod.PLY.bwPulse='Brainwave pulse';
+  EM.audio.offlineHook({ async enter(){ offSave={node,strip,ready,conn,jt}; node=strip=ready=null; conn=null; sent=''; jt=0; if (G('on')){ await ensure(); wire(); } },
+    exit(){ if (!offSave) return; ({node,strip,ready,conn,jt}=offSave); offSave=null; sent=''; } });
+  const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(2);
+  function state(k){ const s=STATES[k]; if (!s) return; applied=k; S.set('bw.state',k); S.set('bw.jy','state'); S.set('bw.mins',s.mins); S.set('bw.jend',s.end); S.set('bw.mode',s.mode);
+    S.set('bw.carrier',s.car); S.set('bw.inkey',false); S.set('bw.noise',s.noise); S.set('bw.spin',s.spin); S.set('bw.tone',s.tone); S.set('bw.beat',s.path[0]); jkey=''; S.set('bw.on',true); }
+  let applied=''; S.on('bw.state',v=>{ if (STATES[v]&&v!==applied){ applied=v; state(v); } });
+  function band(k){ S.set('bw.jy','none'); S.set('bw.beat',BANDS[k][1]); }
+  function randomize(){ const has=k=>EM.audio.strips.has(STRIP[k]); S.set('bw.mode',pick(['binaural','binaural','monaural','iso']));
+    if (Math.random()<.45){ state(pick(Object.keys(STATES))); if (Math.random()<.5) return; }
+    if (Math.random()<.5){ S.set('bw.jy',pick(['relax','med','sleep','wake','focus'])); S.set('bw.mins',pick([5,10,20,30])); S.set('bw.jend',pick(['hold','back','loop'])); } else { S.set('bw.jy','none'); band(pick(Object.keys(BANDS))); }
+    S.set('bw.carrier',Math.round(R(90,420))); S.set('bw.tone',R(.2,.5)); S.set('bw.noise',Math.random()<.5?R(.05,.35):0); S.set('bw.spin',R(0,.7));
+    const srcs=Object.keys(STRIP).filter(k=>k!=='mic'&&has(k)); S.set('bw.src',srcs.length&&Math.random()<.6?pick(srcs):'none'); S.set('bw.int',R(.25,.8)); S.set('bw.on',true); }
+  return { ensure, randomize, band, state, STATES, BANDS, journey, get phase(){ return ph; } };
+})();
+
 /* ---- ui/visuals.js ---- */
 /* Electric Mountain next · ui/visuals.js — the Visuals tab */
 EM.uiVisuals = function(root){
@@ -9357,6 +9481,33 @@ EM.uiPv = (function(){
         h('div',{class:'spunit','data-unit':'pv-tune'}, h('h3',{},'Correction'), grid(slider(P('amt')), slider(P('speed')), slider(P('mix')), slider(P('level')))),
         h('div',{class:'spunit','data-unit':'pv-harm'}, h('h3',{},'Harmonies'), grid(select(P('mode')), slider(P('h1')), slider(P('h2')), slider(P('hlev')), slider(P('spread'))))));
     after.after(root); EM.loop.add('ui-pv', draw, {phase:90, every:6}); return root;
+  }
+  return { build };
+})();
+
+/* ---- ui/bw.js ---- */
+/* Electric Mountain · ui/bw.js — the Brainwave synchronizer panel (Sound tab, after Pitch & voice). */
+EM.uiBw = (function(){
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, P=k=>'bw.'+k;
+  let rd=null, dot=null;
+  const bandOf=b=>b<4?'delta':b<8?'theta':b<13?'alpha':b<30?'beta':'gamma';
+  function draw(){ if (!rd||!rd.isConnected) return; const on=S.get(P('on')), b=+S.get(P('beat')), t=on?b.toFixed(1)+' Hz · '+EM.bw.BANDS[bandOf(b)][0]:'Off'; if (rd.textContent!==t) rd.textContent=t;
+    if (sdesc){ const s=EM.bw.STATES[S.get(P('state'))], d=s?s.d+' '+s.mins+' min.':'Pick a state and the synchronizer travels there for you.'; if (sdesc.textContent!==d) sdesc.textContent=d; }
+    if (dot) dot.style.opacity=on?(.25+.75*(.5+.5*Math.cos(2*Math.PI*EM.bw.phase))).toFixed(2):'.15'; }
+  let sdesc=null;
+  function build(after){ sdesc=h('p',{class:'bwdesc'},'');
+    dot=h('span',{class:'bwdot'}); rd=h('span',{},'Off');
+    const bands=h('div',{class:'row bwbands'}, ...Object.keys(EM.bw.BANDS).map(k=>button(k[0].toUpperCase()+k.slice(1)+' '+EM.bw.BANDS[k][1],()=>{ EM.bw.band(k); S.set(P('on'),true); },{learn:'bw-'+k,title:EM.bw.BANDS[k][0]})));
+    const root=section('Brainwave synchronizer',{color:'blu',key:'bw',sub:'After Cool Edit Pro\'s Brainwave Synchronizer. Beat tones a few Hz apart in each ear, and any sound swung between your ears at the same rate, to nudge you toward sleep, calm or focus. Binaural beats need headphones. Keep the level gentle.'},
+      row(toggle(P('on'),{label:'On'}), select(P('mode')), button('🎲 Randomize',()=>EM.bw.randomize(),{learn:'random-bw',title:'A new beat rate or journey, tones and source, switched on'})),
+      h('div',{class:'pvread'}, dot, rd), bands,
+      h('div',{class:'spunit','data-unit':'bw-states'}, h('h3',{},'States of consciousness'), row(select(P('state'))), sdesc,
+        h('div',{class:'row bwstates'}, ...Object.entries(EM.bw.STATES).map(([k,s])=>button(s.n,()=>EM.bw.state(k),{learn:'bw-st-'+k,title:s.d})))),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'bw-tone'}, h('h3',{},'Beat tones'), grid(slider(P('beat')), slider(P('carrier')), toggle(P('inkey'),{label:'In key'}), slider(P('tone')), slider(P('noise')), slider(P('spin')), slider(P('level')))),
+        h('div',{class:'spunit','data-unit':'bw-sync'}, h('h3',{},'Synchronize a sound'), grid(select(P('src')), slider(P('int')))),
+        h('div',{class:'spunit','data-unit':'bw-jy'}, h('h3',{},'Journey'), grid(select(P('jy')), slider(P('mins')), select(P('jend')), slider(P('from')), slider(P('to'))))));
+    after.after(root); EM.loop.add('ui-bw', draw, {phase:90, every:3}); return root;
   }
   return { build };
 })();
@@ -10234,6 +10385,14 @@ EM.tour = (function(){
       {el:'[data-unit="pv-tune"]',t:'Correction',b:`<p>Pulls the pitch to the nearest note in the rig's key. <em>Retune speed</em> at the bottom snaps hard, the robot effect; higher glides naturally. <em>Lead level</em> sets the corrected voice.</p>`},
       {el:'[data-unit="pv-harm"]',t:'Harmonies',b:`<p>Two more voices, left and right. <em>In the key</em> counts scale steps (2 is a third, 4 a fifth) so they stay in key; <em>Fixed</em> counts semitones. 0 switches a harmony off.</p>`},
       {el:'[data-learn="random-pv"]',t:'Randomize',b:`<p>A new source, correction and harmonies, switched on. Mute the source strip on the console if you only want what comes out of here.</p>`}]},
+    bw:{name:'Brainwave synchronizer',sub:'Binaural beats and sound swung between your ears, after Cool Edit Pro',steps:[
+      {el:'[data-sec="bw"]',t:'Brainwave synchronizer',b:`<p>Beat tones a few Hz apart in each ear. Your brain hears the difference as a slow pulse. <em>Binaural</em> needs headphones; <em>Monaural</em> and <em>Isochronic</em> work on speakers. The light pulses at the beat rate.</p>`},
+      {el:'[data-unit="bw-states"]',t:'States of consciousness',b:`<p>Pick where you want to go: deep sleep, lucid dreaming, deep meditation, shamanic trance, creative flow, focused study, insight and more. Each one sets its own journey of beat rates, length and tones, then travels there for you.</p>`},
+      {el:'.bwbands',t:'Bands',b:`<p>One tap sets a beat rate: Delta 2 Hz for deep sleep, Theta 6 for dreaming and meditation, Alpha 10 for calm, Beta 18 for focus, Gamma 40.</p>`},
+      {el:'[data-unit="bw-tone"]',t:'Beat tones',b:`<p><em>Carrier pitch</em> is the tone the beat rides on (<em>In key</em> pulls it to the rig's key). Add a pink noise bed, and <em>Spin</em> to circle the tones around your head.</p>`},
+      {el:'[data-unit="bw-sync"]',t:'Synchronize a sound',b:`<p>Like the original Cool Edit effect: pick a sound from the console and <em>Intensity</em> swings it between your ears at the beat rate. Mute that sound's own strip if you only want the synchronized one.</p>`},
+      {el:'[data-unit="bw-jy"]',t:'Journey',b:`<p>Moves the beat rate over time, e.g. alpha down to theta over 20 minutes, then stays, travels back or starts again. <em>Brainwave pulse</em> is also a mod source, so the picture can breathe with it.</p>`},
+      {el:'[data-learn="random-bw"]',t:'Randomize',b:`<p>A new band or journey, tones and source, switched on.</p>`}]},
     fx:{name:'Drive & movement',sub:'Three-band drive matrix, then chorus, phaser, flanger, rotary and more',steps:[
       {el:'[data-sec="fx"]',t:'Drive & movement',b:`<p>Two units on the whole mix, after Space & echoes. <em>Order</em> swaps which comes first.</p>`},
       {el:'[data-unit="fx-dist"]',t:'Drive matrix',b:`<p>The sound splits into low, mid and high bands. Each band gets its own drive: <em>Tube</em>, <em>Fold</em>, <em>Crush</em>, <em>Rectify</em> or <em>Fuzz</em>, with its own amount. The picture shows each band's curve. The two splits set where the bands meet.</p>`},
@@ -10352,7 +10511,7 @@ EM.tour = (function(){
       {el:'[data-learn="random-combi"]',t:'Randomize and save',b:`<p>🎲 gives every knob a few controls from all over the rig and every button a device switch. Save a setup as a <em>combi</em> and load it back from the menu. Knobs can be MIDI-learned, moved by Chaos Conductor, or follow a modulator with <em>Assign mod</em>. A control a knob drives leaves any other mod link it had.</p>`}]},
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
-      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
+      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
       {el:'.fepads',t:'Steps',b:`<p>The lit pad is playing, with a bar showing how far through it is. ${tap} a pad to edit it below.</p>`},
@@ -10387,7 +10546,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
   const tours=()=>PER.rig.map(k=>T[k]);
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -10518,7 +10677,7 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (S.get('pv.on')||Math.random()<.15)) EM.pv.randomize(); if (EM.poly && (S.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (S.get('pv.on')||Math.random()<.15)) EM.pv.randomize(); if (EM.bw && (S.get('bw.on')||Math.random()<.1)) EM.bw.randomize(); if (EM.poly && (S.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); if (EM.morph && (S.get('morph.on')||Math.random()<.3)) EM.morph.randomize(); }
@@ -10541,7 +10700,7 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
