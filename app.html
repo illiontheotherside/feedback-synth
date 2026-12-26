@@ -1178,6 +1178,48 @@ EM.readback = function(w,h){
   };
 };
 
+/* ---- video/gpu.js ---- */
+/* Electric Mountain · video/gpu.js — the graphics chip's compute side (WebGPU), next to the one WebGL2 context.
+   WebGPU runs simulations (particles now; fluids and slime mould later) that WebGL2 can't do well. A WebGPU look
+   draws into its own canvas; the WebGL pipeline uploads that canvas once per frame, in the same task, as an
+   ordinary source texture, so the mixer, keys, warps, feedback, renders and scenes all treat it like any look.
+   Without WebGPU (older iPhones, some browsers) or after the device is lost, every WebGPU look falls back to its
+   WebGL2 version by itself. State gen.gpu: auto (use WebGPU when the browser has it) | off. */
+EM.gpu = (function(){
+  const S=EM.state;
+  S.define('gen.gpu','auto',{scene:false,label:'Graphics chip compute',options:{auto:'Auto (WebGPU when the browser has it)',off:'Off (WebGL2 only)'}});
+  let device=null, adapter=null, format='rgba8unorm', status='Graphics: starting…', gen=0, failed=false, why='';
+  const ev=new EventTarget(), tell=()=>ev.dispatchEvent(new Event('change'));
+  const label=()=>{ const i=adapter&&adapter.info||{}; return [i.vendor,i.architecture].filter(Boolean).join(' ')||'graphics chip'; };
+  async function start(){
+    if (device||failed) return device;
+    if (!navigator.gpu){ why='this browser has no WebGPU'; status='Graphics: WebGL2 ('+why+')'; failed=true; tell(); return null; }
+    try {
+      adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+      if (!adapter){ why='no WebGPU adapter'; throw new Error(why); }
+      const L=adapter.limits, want={maxStorageBufferBindingSize:Math.min(L.maxStorageBufferBindingSize,256<<20), maxBufferSize:Math.min(L.maxBufferSize,256<<20)};
+      device=await adapter.requestDevice({requiredLimits:want});
+      format=navigator.gpu.getPreferredCanvasFormat?navigator.gpu.getPreferredCanvasFormat():'rgba8unorm';
+      gen++; status='Graphics: WebGPU ('+label()+')';
+      device.lost.then(info=>{ console.warn('WebGPU device lost',info&&info.message); device=null; gen++; why='the graphics chip reset'; status='Graphics: WebGL2 ('+why+')'; failed=true; tell(); });
+      device.addEventListener && device.addEventListener('uncapturederror', e=>{ console.warn('WebGPU error', e.error&&e.error.message); });
+      tell(); return device;
+    } catch(e){ device=null; failed=true; why=why||String(e.message||e); status='Graphics: WebGL2 ('+why+')'; tell(); return null; }
+  }
+  const ready=start();
+  /* a canvas a look can draw into with WebGPU (not attached to the page) */
+  function canvas(w,h){ const c=document.createElement('canvas'); c.width=w; c.height=h; const ctx=c.getContext('webgpu'); if (!ctx) return null;
+    ctx.configure({device, format, alphaMode:'opaque'}); return {c, ctx}; }
+  function resize(cv,w,h){ if (cv.c.width!==w||cv.c.height!==h){ cv.c.width=w; cv.c.height=h; cv.ctx.configure({device, format, alphaMode:'opaque'}); } }
+  return {
+    ready, canvas, resize, on:(t,f)=>ev.addEventListener(t,f),
+    /* use(): true when WebGPU looks should run now */
+    use(){ return !!device && S.get('gen.gpu')!=='off'; },
+    get device(){ return device; }, get format(){ return format; }, get gen(){ return gen; },
+    get status(){ return S.get('gen.gpu')==='off'&&device ? 'Graphics: WebGL2 (WebGPU switched off)' : status; },
+  };
+})();
+
 /* ---- video/shaders.js ---- */
 /* Electric Mountain next · video/shaders.js
    Main picture shaders, copied unchanged from the live rig (v14) so every effect looks the same.
@@ -3049,6 +3091,302 @@ function cloudGen(){
     sel.onchange=()=>{ S.nl=Object.assign({},S.nl||{},{[k]:sel.value}); save(); }; });
 })();
   return { GENS, PAPER, INK, NL_STYLES, INK_DEF: typeof INK_DEF!=='undefined'?INK_DEF:null, ORB_PALS: typeof ORB_PALS!=='undefined'?ORB_PALS:null, OIL_SETS: typeof OIL_SETS!=='undefined'?OIL_SETS:null, DEFAULT_WORDS: typeof DEFAULT_WORDS!=='undefined'?DEFAULT_WORDS:'' };
+})();
+
+/* ---- video/particles.js ---- */
+/* Electric Mountain · video/particles.js — Particle field (Batch A of the WebGPU scope, 2026-12-26; illi asked for
+   TouchDesigner-style results). Up to a million particles on the graphics chip, carried by a curl-noise flow that
+   changes over time. Bass pushes them out from the centre, beats burst them, hits scatter them, highs make them
+   shimmer, and they can take their colours from the live picture (so they dissolve whatever the rig shows).
+   Old frames fade into trails. Forms: Flow (free), Rings, Vortex, Picture (density follows the picture's light).
+   Two engines with the same rules: WebGPU (compute shader, the big counts) and WebGL2 (float textures, about a
+   quarter of the particles) for browsers without WebGPU or after the graphics chip resets. A pool look like any
+   other: name 'Particle field', settings in vis.pf (Assign mod reaches 'vis.pf#k'), style in gen.nl.pf. */
+EM.pf = (function(){
+  const S=EM.state, G=EM.gl;
+  const DEF={form:'0', amt:.75, flow:.55, scale:.4, speed:.5, trail:.6, push:.5, burst:.5, scatter:.35, swirl:.25, bright:.5, pic:0, cx:.5, cy:.5};
+  S.define('vis.pf', DEF, {label:'Particle field'});
+  const FORMS={0:'Flow',1:'Rings',2:'Vortex',3:'Picture (follows its light)'};
+  const STYLES={
+    'Dust':   {bg:[0,0,0],         c1:[1,1,1],       c2:[.72,.8,1],    inv:0},
+    'Ember':  {bg:[.02,0,0],       c1:[1,.42,.08],   c2:[1,.86,.45],   inv:0},
+    'Ice':    {bg:[0,.015,.04],    c1:[.4,.82,1],    c2:[.92,.97,1],   inv:0},
+    'Neon':   {bg:[.02,.008,.05],  c1:[1,.24,.62],   c2:[.22,.92,.84], inv:0},
+    'Ink':    {bg:[.95,.935,.9],   c1:[.07,.09,.2],  c2:[.62,.1,.14],  inv:1},
+    'Picture':{bg:[0,0,0],         c1:[1,1,1],       c2:[1,1,1],       inv:0, pic:1},
+  };
+  if (EM.GEN && EM.GEN.NL_STYLES) EM.GEN.NL_STYLES.pf=STYLES;
+  const phone=()=>/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||matchMedia('(pointer:coarse)').matches;
+  const saving=()=>!!(EM.perf&&EM.perf.saving&&EM.perf.saving());
+  /* how many particles: WebGPU up to 1M on a computer, 262k on a phone (half with the phone saver); WebGL2 a quarter */
+  function count(kind, amt){ let max=kind==='gpu' ? (phone()?262144:1048576) : (phone()?65536:262144); if (saving()) max/=2;
+    return Math.max(8192, Math.min(max, Math.round(max*amt*amt))); }
+
+  /* ---------- the rules, in WGSL ---------- */
+  const U_WGSL=`struct U { dt:f32, t:f32, asp:f32, flow:f32, scale:f32, speed:f32, drag:f32, bass:f32,
+  burst:f32, scatter:f32, jit:f32, swirl:f32, form:f32, cx:f32, cy:f32, life:f32,
+  n:f32, seed:f32, pic:f32, level:f32, c1:vec4f, c2:vec4f, inv:f32, gain:f32, keep:f32, mid:f32, bg:vec4f };
+struct P { a:vec4f, b:vec4f };`;
+  const SIM_WGSL=U_WGSL+`
+@group(0) @binding(0) var<uniform> u:U;
+@group(0) @binding(1) var<storage,read_write> ps:array<P>;
+@group(0) @binding(2) var pic:texture_2d<f32>;
+@group(0) @binding(3) var smp:sampler;
+fn pcg(v:u32)->u32 { let s=v*747796405u+2891336453u; let w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
+fn rf(i:u32,k:u32)->f32 { return f32(pcg((i*2654435769u) ^ pcg(k ^ u32(u.seed))))/4294967296.; }
+fn lat(c:vec3i)->f32 { return f32(pcg((bitcast<u32>(c.x)*73856093u) ^ (bitcast<u32>(c.y)*19349663u) ^ (bitcast<u32>(c.z)*83492791u)))/4294967295.; }
+fn vn(p:vec3f)->f32 { let i=vec3i(floor(p)); let f=fract(p); let w=f*f*(3.-2.*f);
+  return mix(mix(mix(lat(i),lat(i+vec3i(1,0,0)),w.x),mix(lat(i+vec3i(0,1,0)),lat(i+vec3i(1,1,0)),w.x),w.y),
+             mix(mix(lat(i+vec3i(0,0,1)),lat(i+vec3i(1,0,1)),w.x),mix(lat(i+vec3i(0,1,1)),lat(i+vec3i(1,1,1)),w.x),w.y),w.z); }
+fn pot(p:vec2f)->f32 { let q=p*u.scale; return vn(vec3f(q,u.t*.15))+.5*vn(vec3f(q*2.03+vec2f(5.2,1.3),u.t*.23)); }
+fn curl(p:vec2f)->vec2f { let e=.08/u.scale; let dx=pot(p+vec2f(e,0.))-pot(p-vec2f(e,0.)); let dy=pot(p+vec2f(0.,e))-pot(p-vec2f(0.,e));
+  return vec2f(dy,-dx)/(2.*e*u.scale); }
+fn picAt(p:vec2f)->vec3f { return textureSampleLevel(pic,smp,vec2f(p.x/u.asp*.5+.5,.5-p.y*.5),0.).rgb; }
+@compute @workgroup_size(256) fn sim(@builtin(global_invocation_id) g:vec3u) {
+  let i=g.x; if (f32(i)>=u.n) { return; }
+  var a=ps[i].a; var b=ps[i].b; var p=a.xy; var v=a.zw;
+  let C=vec2f((u.cx-.5)*2.*u.asp,(u.cy-.5)*2.); let fm=i32(u.form+.5);
+  if (b.w<=0. || abs(p.x)>u.asp*1.25 || abs(p.y)>1.25) {
+    let r1=rf(i,1u); let r2=rf(i,2u); let r3=rf(i,3u);
+    if (fm==1) { let k=floor(r3*3.); let an=r1*6.2831853; p=C+vec2f(cos(an),sin(an))*(.25+k*.22+(r2-.5)*.06); }
+    else if (fm==2) { let an=r1*6.2831853; p=C+vec2f(cos(an),sin(an))*sqrt(r2)*1.1; }
+    else { p=vec2f((r1*2.-1.)*u.asp*1.05,(r2*2.-1.)*1.05); }
+    v=vec2f(0.);
+    let pc=picAt(p); var col=mix(mix(u.c1.rgb,u.c2.rgb,r3),pc,u.pic); var life=(.4+r3*1.6)*u.life;
+    if (fm==3) { let l=dot(pc,vec3f(.3,.59,.11)); life=life*(.08+1.8*l*l); }
+    if (u.inv>.5) { col=vec3f(1.)-col; }
+    b=vec4f(col,life);
+  }
+  let d=p-C; let r=length(d)+.001; let dir=d/r; let tg=vec2f(-dir.y,dir.x);
+  var f=curl(p)*u.flow*.9+tg*u.swirl*.35;
+  if (fm==1) { let k=clamp(round((r-.25)/.22),0.,2.); let R=.25+k*.22+.04*sin(u.t*.7+k); f=f+dir*(R-r)*4.+tg*(u.swirl+.15)*(1.2-k*.3); }
+  if (fm==2) { f=f+tg*(u.swirl+.2)*1.2/(r+.25)-dir*.35*(1.-min(1.,u.bass)); }
+  f=f+dir*u.bass*1.6;
+  v=v+(f-v)*(1.-exp(-u.drag*u.dt));
+  v=v+dir*u.burst*(.4+rf(i,4u)*1.2);
+  if (u.scatter>0.) { v=v+(vec2f(rf(i,5u),rf(i,6u))-.5)*2.*u.scatter; }
+  if (u.jit>0.) { p=p+(vec2f(rf(i,7u),rf(i,8u))-.5)*u.jit; }
+  p=p+v*u.dt*u.speed;
+  if (u.pic>0. && fm!=3) { var tc=picAt(p); if (u.inv>.5) { tc=vec3f(1.)-tc; } b=vec4f(mix(b.rgb,tc,min(1.,u.dt*1.5*u.pic)),b.w); }
+  b.w=b.w-u.dt;
+  ps[i].a=vec4f(p,v); ps[i].b=b;
+}`;
+  const DRAW_WGSL=U_WGSL+`
+@group(0) @binding(0) var<uniform> u:U;
+@group(0) @binding(1) var<storage,read> ps:array<P>;
+struct VO { @builtin(position) pos:vec4f, @location(0) col:vec3f };
+@vertex fn vs(@builtin(vertex_index) i:u32)->VO { let a=ps[i].a; let b=ps[i].b; var o:VO;
+  o.pos=select(vec4f(2.,2.,2.,1.),vec4f(a.x/u.asp,a.y,0.,1.),b.w>0.); o.col=b.rgb*u.gain*clamp(b.w*3.,0.,1.); return o; }
+@fragment fn fs(i:VO)->@location(0) vec4f { return vec4f(i.col,1.); }
+@vertex fn qv(@builtin(vertex_index) i:u32)->@builtin(position) vec4f { let q=vec2f(f32((i<<1u)&2u),f32(i&2u)); return vec4f(q*2.-1.,0.,1.); }
+@fragment fn qf()->@location(0) vec4f { return vec4f(0.); }`;
+  const SHOW_WGSL=U_WGSL+`
+@group(0) @binding(0) var<uniform> u:U;
+@group(0) @binding(1) var acc:texture_2d<f32>;
+@vertex fn qv(@builtin(vertex_index) i:u32)->@builtin(position) vec4f { let q=vec2f(f32((i<<1u)&2u),f32(i&2u)); return vec4f(q*2.-1.,0.,1.); }
+@fragment fn show(@builtin(position) q:vec4f)->@location(0) vec4f { let a=max(textureLoad(acc,vec2i(q.xy),0).rgb,vec3f(0.));
+  let c=select(u.bg.rgb+(vec3f(1.)-exp(-a)), u.bg.rgb*exp(-a*1.3), u.inv>.5); return vec4f(clamp(c,vec3f(0.),vec3f(1.)),1.); }`;
+
+  /* read one pixel of a canvas after uploading it to WebGL (the bridge self-check) */
+  function probe(el){ const gl=G.gl, t=G.tex(); try { if (!G.upload(t,el)) return null; const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0); const px=new Uint8Array(4); gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.deleteFramebuffer(fb); return px; } catch(e){ return null; } finally { gl.deleteTexture(t); } }
+  /* ---------- WebGPU engine ---------- */
+  let GPU_BAD=false;   // set if this browser refuses the shaders: every Particle field then uses WebGL2
+  function makeGPU(){
+    const dev=EM.gpu.device; if (!dev) return null;
+    dev.pushErrorScope('validation');
+    try {
+      const MAX=count('gpu',1), ps=dev.createBuffer({size:MAX*32, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+      const ub=dev.createBuffer({size:144, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const pic=dev.createTexture({size:[64,48], format:'rgba8unorm', usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+      const smp=dev.createSampler({magFilter:'linear', minFilter:'linear'});
+      const simM=dev.createShaderModule({code:SIM_WGSL}), drawM=dev.createShaderModule({code:DRAW_WGSL}), showM=dev.createShaderModule({code:SHOW_WGSL});
+      const simP=dev.createComputePipeline({layout:'auto', compute:{module:simM, entryPoint:'sim'}});
+      const add={color:{srcFactor:'one',dstFactor:'one',operation:'add'}, alpha:{srcFactor:'one',dstFactor:'one',operation:'add'}};
+      const fade={color:{srcFactor:'zero',dstFactor:'constant',operation:'add'}, alpha:{srcFactor:'zero',dstFactor:'constant',operation:'add'}};
+      const ptP=dev.createRenderPipeline({layout:'auto', vertex:{module:drawM, entryPoint:'vs'}, fragment:{module:drawM, entryPoint:'fs', targets:[{format:'rgba16float', blend:add}]}, primitive:{topology:'point-list'}});
+      const fdP=dev.createRenderPipeline({layout:'auto', vertex:{module:drawM, entryPoint:'qv'}, fragment:{module:drawM, entryPoint:'qf', targets:[{format:'rgba16float', blend:fade}]}, primitive:{topology:'triangle-list'}});
+      const shP=dev.createRenderPipeline({layout:'auto', vertex:{module:showM, entryPoint:'qv'}, fragment:{module:showM, entryPoint:'show', targets:[{format:EM.gpu.format}]}, primitive:{topology:'triangle-list'}});
+      const simB=dev.createBindGroup({layout:simP.getBindGroupLayout(0), entries:[{binding:0,resource:{buffer:ub}},{binding:1,resource:{buffer:ps}},{binding:2,resource:pic.createView()},{binding:3,resource:smp}]});
+      const ptB=dev.createBindGroup({layout:ptP.getBindGroupLayout(0), entries:[{binding:0,resource:{buffer:ub}},{binding:1,resource:{buffer:ps}}]});
+      dev.popErrorScope().then(e=>{ if (e){ console.warn('Particle field: WebGPU shaders refused, using WebGL2:', e.message); GPU_BAD=true; } });
+      let acc=null, shB=null, cv=null, W=0, H=0; const tex=G.tex();
+      const gen=EM.gpu.gen;
+      return { kind:'gpu', gen, step(w,h,UA,picData){
+        if (EM.gpu.gen!==gen || !EM.gpu.device || GPU_BAD) return null;
+        if (!cv){ cv=EM.gpu.canvas(w,h); if (!cv) return null;
+          // self-check the bridge once: a marker colour must come through into WebGL, else this browser uses WebGL2
+          const E0=dev.createCommandEncoder(), p0=E0.beginRenderPass({colorAttachments:[{view:cv.ctx.getCurrentTexture().createView(), loadOp:'clear', clearValue:[1,0,.5,1], storeOp:'store'}]}); p0.end(); dev.queue.submit([E0.finish()]);
+          const px=probe(cv.c); if (!px || px[0]<200 || px[1]>60 || px[2]<90 || px[2]>170){ console.warn('Particle field: the WebGPU picture did not reach WebGL here', px&&[...px]); GPU_BAD=true; return null; } }
+        if (w!==W||h!==H){ W=w; H=h; EM.gpu.resize(cv,w,h); if (acc) acc.destroy();
+          acc=dev.createTexture({size:[w,h], format:'rgba16float', usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+          shB=dev.createBindGroup({layout:shP.getBindGroupLayout(0), entries:[{binding:0,resource:{buffer:ub}},{binding:1,resource:acc.createView()}]}); }
+        dev.queue.writeBuffer(ub,0,UA);
+        if (picData) dev.queue.writeTexture({texture:pic}, picData, {bytesPerRow:64*4, rowsPerImage:48}, [64,48]);
+        const n=UA[16], keep=UA[30], E=dev.createCommandEncoder();
+        const cp=E.beginComputePass(); cp.setPipeline(simP); cp.setBindGroup(0,simB); cp.dispatchWorkgroups(Math.ceil(n/256)); cp.end();
+        const rp=E.beginRenderPass({colorAttachments:[{view:acc.createView(), loadOp:'load', storeOp:'store'}]});
+        rp.setPipeline(fdP); rp.setBlendConstant([keep,keep,keep,1]); rp.draw(3);
+        rp.setPipeline(ptP); rp.setBindGroup(0,ptB); rp.draw(n); rp.end();
+        const sp=E.beginRenderPass({colorAttachments:[{view:cv.ctx.getCurrentTexture().createView(), loadOp:'clear', clearValue:[0,0,0,1], storeOp:'store'}]});
+        sp.setPipeline(shP); sp.setBindGroup(0,shB); sp.draw(3); sp.end();
+        dev.queue.submit([E.finish()]);
+        // the bridge: same task, so the browser hands WebGL this frame's picture
+        if (!G.upload(tex, cv.c)) return null;
+        return tex; },
+        free(){ try{ ps.destroy(); ub.destroy(); pic.destroy(); if (acc) acc.destroy(); }catch(e){} G.gl.deleteTexture(tex); } };
+    } catch(e){ dev.popErrorScope().catch(()=>{}); console.warn('Particle field: WebGPU engine failed', e); return null; }
+  }
+
+  /* ---------- the same rules in GLSL (WebGL2 fallback) ---------- */
+  const UNI=['dt','t','asp','flow','scale','speed','drag','bass','burst','scatter','jit','swirl','form','cx','cy','life','n','seed','pic','level','c1r','c1g','c1b','c1a','c2r','c2g','c2b','c2a','inv','gain','keep','mid','bgr','bgg','bgb','bga'];
+  const DEFS=UNI.map((k,i)=>`#define u_${k} U[${i}]`).join('\n');
+  const SIM_GLSL=`#version 300 es
+precision highp float; precision highp int;
+uniform float U[36]; uniform highp sampler2D sA, sB, pic; uniform int TW;
+layout(location=0) out vec4 oA; layout(location=1) out vec4 oB;
+${DEFS}
+uint pcg(uint v){ uint s=v*747796405u+2891336453u; uint w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
+float rf(uint i,uint k){ return float(pcg(i*2654435769u ^ pcg(k ^ uint(u_seed))))/4294967296.; }
+float lat(ivec3 c){ return float(pcg(uint(c.x)*73856093u ^ uint(c.y)*19349663u ^ uint(c.z)*83492791u))/4294967295.; }
+float vn(vec3 p){ ivec3 i=ivec3(floor(p)); vec3 f=fract(p), w=f*f*(3.-2.*f);
+  return mix(mix(mix(lat(i),lat(i+ivec3(1,0,0)),w.x),mix(lat(i+ivec3(0,1,0)),lat(i+ivec3(1,1,0)),w.x),w.y),
+             mix(mix(lat(i+ivec3(0,0,1)),lat(i+ivec3(1,0,1)),w.x),mix(lat(i+ivec3(0,1,1)),lat(i+ivec3(1,1,1)),w.x),w.y),w.z); }
+float pot(vec2 p){ vec2 q=p*u_scale; return vn(vec3(q,u_t*.15))+.5*vn(vec3(q*2.03+vec2(5.2,1.3),u_t*.23)); }
+vec2 curl(vec2 p){ float e=.08/u_scale; float dx=pot(p+vec2(e,0.))-pot(p-vec2(e,0.)), dy=pot(p+vec2(0.,e))-pot(p-vec2(0.,e)); return vec2(dy,-dx)/(2.*e*u_scale); }
+vec3 picAt(vec2 p){ return texture(pic,vec2(p.x/u_asp*.5+.5,.5-p.y*.5)).rgb; }
+void main(){ ivec2 q=ivec2(gl_FragCoord.xy); uint i=uint(q.y*TW+q.x); vec4 a=texelFetch(sA,q,0), b=texelFetch(sB,q,0);
+  if (float(i)>=u_n){ oA=a; oB=b; return; }
+  vec2 p=a.xy, v=a.zw, C=vec2((u_cx-.5)*2.*u_asp,(u_cy-.5)*2.); int fm=int(u_form+.5);
+  if (b.w<=0. || abs(p.x)>u_asp*1.25 || abs(p.y)>1.25){
+    float r1=rf(i,1u), r2=rf(i,2u), r3=rf(i,3u);
+    if (fm==1){ float k=floor(r3*3.), an=r1*6.2831853; p=C+vec2(cos(an),sin(an))*(.25+k*.22+(r2-.5)*.06); }
+    else if (fm==2){ float an=r1*6.2831853; p=C+vec2(cos(an),sin(an))*sqrt(r2)*1.1; }
+    else p=vec2((r1*2.-1.)*u_asp*1.05,(r2*2.-1.)*1.05);
+    v=vec2(0.);
+    vec3 pc=picAt(p), col=mix(mix(vec3(u_c1r,u_c1g,u_c1b),vec3(u_c2r,u_c2g,u_c2b),r3),pc,u_pic); float life=(.4+r3*1.6)*u_life;
+    if (fm==3){ float l=dot(pc,vec3(.3,.59,.11)); life*=.08+1.8*l*l; }
+    if (u_inv>.5) col=1.-col;
+    b=vec4(col,life);
+  }
+  vec2 d=p-C; float r=length(d)+.001; vec2 dir=d/r, tg=vec2(-dir.y,dir.x);
+  vec2 f=curl(p)*u_flow*.9+tg*u_swirl*.35;
+  if (fm==1){ float k=clamp(floor((r-.25)/.22+.5),0.,2.), R=.25+k*.22+.04*sin(u_t*.7+k); f+=dir*(R-r)*4.+tg*(u_swirl+.15)*(1.2-k*.3); }
+  if (fm==2){ f+=tg*(u_swirl+.2)*1.2/(r+.25)-dir*.35*(1.-min(1.,u_bass)); }
+  f+=dir*u_bass*1.6;
+  v+=(f-v)*(1.-exp(-u_drag*u_dt));
+  v+=dir*u_burst*(.4+rf(i,4u)*1.2);
+  if (u_scatter>0.) v+=(vec2(rf(i,5u),rf(i,6u))-.5)*2.*u_scatter;
+  if (u_jit>0.) p+=(vec2(rf(i,7u),rf(i,8u))-.5)*u_jit;
+  p+=v*u_dt*u_speed;
+  if (u_pic>0. && fm!=3){ vec3 tc=picAt(p); if (u_inv>.5) tc=1.-tc; b.rgb=mix(b.rgb,tc,min(1.,u_dt*1.5*u_pic)); }
+  b.w-=u_dt;
+  oA=vec4(p,v); oB=b; }`;
+  const PT_VS=`#version 300 es
+precision highp float; precision highp int;
+uniform float U[36]; uniform highp sampler2D sA, sB; uniform int TW; out vec3 vC;
+${DEFS}
+void main(){ ivec2 q=ivec2(gl_VertexID%TW, gl_VertexID/TW); vec4 a=texelFetch(sA,q,0), b=texelFetch(sB,q,0);
+  vC=b.rgb*u_gain*clamp(b.w*3.,0.,1.); gl_PointSize=1.;
+  gl_Position = b.w>0. ? vec4(a.x/u_asp, -a.y, 0., 1.) : vec4(2.,2.,2.,1.); }`;
+  const PT_FS=`#version 300 es
+precision highp float; in vec3 vC; out vec4 o; void main(){ o=vec4(vC,1.); }`;
+  const ZERO_FS=`#version 300 es
+precision highp float; out vec4 o; void main(){ o=vec4(0.); }`;
+  const SHOW_FS=`#version 300 es
+precision highp float; uniform sampler2D tAcc; uniform vec3 uBg; uniform float uInv; out vec4 o;
+void main(){ vec3 a=max(texelFetch(tAcc,ivec2(gl_FragCoord.xy),0).rgb,vec3(0.)); vec3 c=uInv>.5 ? uBg*exp(-a*1.3) : uBg+(1.-exp(-a)); o=vec4(clamp(c,0.,1.),1.); }`;
+
+  function makeGL(){
+    const gl=G.gl; if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+    try {
+      const N=count('gl',1), TW=N>=262144?512:256, TH=Math.ceil(N/TW);
+      const stTex=()=>{ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,TW,TH,0,gl.RGBA,gl.FLOAT,null);
+        for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b); return t; };
+      const pair=()=>{ const A=stTex(), B=stTex(), fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,A,0); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,B,0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]); const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+        gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER,null); return ok?{A,B,fb}:null; };
+      const st=[pair(),pair()]; if (!st[0]||!st[1]) return null; let cur=0;
+      const accT=(w,h)=>{ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
+        for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
+        const fb=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+        const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE; gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER,null); return ok?{fb,tex:t,w,h}:null; };
+      const picT=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,picT); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,64,48,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
+      const simP=G.program('pf-sim',SIM_GLSL), ptP=G.program('pf-pt',PT_FS,PT_VS), zP=G.program('pf-zero',ZERO_FS), shP=G.program('pf-show',SHOW_FS);
+      const vao=gl.createVertexArray(); let acc=null, out=null;
+      const bindT=(P,name,unit,t)=>{ gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D,t); gl.uniform1i(P.u[name],unit); };
+      return { kind:'gl', step(w,h,UA,picData){
+        if (!acc||acc.w!==w||acc.h!==h){ if (acc){ gl.deleteTexture(acc.tex); gl.deleteFramebuffer(acc.fb); } acc=accT(w,h); if (!acc) return null; out=G.fit(out,w,h); }
+        if (picData){ gl.bindTexture(gl.TEXTURE_2D,picT); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,64,48,gl.RGBA,gl.UNSIGNED_BYTE,picData); }
+        const src=st[cur], dst=st[1-cur]; cur=1-cur; const n=UA[16], keep=UA[30];
+        // step every particle
+        gl.bindFramebuffer(gl.FRAMEBUFFER,dst.fb); gl.viewport(0,0,TW,TH); gl.useProgram(simP.p); gl.uniform1fv(simP.u.U,UA); gl.uniform1i(simP.u.TW,TW);
+        bindT(simP,'sA',0,src.A); bindT(simP,'sB',1,src.B); bindT(simP,'pic',2,picT); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+        // fade the old trails, then add this frame's particles
+        gl.enable(gl.BLEND); gl.blendColor(keep,keep,keep,1); gl.blendFunc(gl.ZERO,gl.CONSTANT_COLOR); G.draw(zP,acc,{},{});
+        gl.blendFunc(gl.ONE,gl.ONE); gl.useProgram(ptP.p); gl.uniform1fv(ptP.u.U,UA); gl.uniform1i(ptP.u.TW,TW); bindT(ptP,'sA',0,dst.A); bindT(ptP,'sB',1,dst.B);
+        gl.bindVertexArray(vao); gl.drawArrays(gl.POINTS,0,n); gl.bindVertexArray(null); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+        G.draw(shP,out,{uBg:[UA[32],UA[33],UA[34]], uInv:UA[28]},{tAcc:acc.tex});
+        return out.tex; },
+        free(){ for (const s of st){ gl.deleteTexture(s.A); gl.deleteTexture(s.B); gl.deleteFramebuffer(s.fb); } if (acc){ gl.deleteTexture(acc.tex); gl.deleteFramebuffer(acc.fb); } G.freeTarget(out); gl.deleteTexture(picT); gl.deleteVertexArray(vao); } };
+    } catch(e){ console.warn('Particle field: WebGL2 engine failed', e); return null; }
+  }
+
+  /* ---------- the look ---------- */
+  function make(){
+    let eng=null, failGL=false, gpuBroken=false, t=0, beats=0, si=0, burst=0, scat=0; const cur={bg:null,c1:null,c2:null};
+    const UA=new Float32Array(36);
+    const glide=(k,tg,dt)=>{ if (!cur[k]) cur[k]=tg.slice(); for (let j=0;j<3;j++) cur[k][j]+=(tg[j]-cur[k][j])*Math.min(1,dt*2.5); return cur[k]; };
+    return { draw(g,w,h,c){
+      const P=Object.assign({},DEF,S.get('vis.pf')), A=c.A, dt=Math.min(.1,Math.max(1/240,c.dt||1/60));
+      // which engine: WebGPU when the browser has it, WebGL2 otherwise (or once the graphics chip resets)
+      const want=EM.gpu&&EM.gpu.use()&&!gpuBroken&&!GPU_BAD?'gpu':'gl';
+      if (!eng || eng.kind!==want || (eng.kind==='gpu'&&eng.gen!==EM.gpu.gen)){ if (eng) eng.free(); eng=want==='gpu'?makeGPU():null; if (!eng && !failGL){ eng=makeGL(); if (!eng) failGL=true; } }
+      if (!eng){ g.fillStyle='#111'; g.fillRect(0,0,w,h); g.fillStyle='#aaa'; g.font=`${Math.round(h/24)}px sans-serif`; g.fillText('Particle field needs WebGPU or WebGL2 float textures',w*.05,h*.5); return; }
+      // style: Auto moves on every 32 beats, colours glide
+      if (c.beat){ beats++; if (beats%32===0) si++; }
+      const names=Object.keys(STYLES), set=(S.get('gen.nl')||{}).pf, sty=STYLES[set&&set!=='auto'&&STYLES[set]?set:names[si%names.length]];
+      const bg=glide('bg',sty.bg,dt), c1=glide('c1',sty.c1,dt), c2=glide('c2',sty.c2,dt);
+      // motion from the music
+      const sp=.5+(c.speed??.5); t+=dt*(.4+A.level*.9)*sp;
+      if (c.beat) burst=P.burst*(.25+A.bass*.7); else burst=0;
+      scat=c.onset&&!c.beat ? P.scatter*.45*(.3+A.high) : 0;
+      const sc=(phone()?.75:1)*(w>1700?.85:1), rw=Math.max(64,Math.round(w*sc)), rh=Math.max(64,Math.round(h*sc));
+      const n=count(eng.kind,P.amt), keep=Math.pow(Math.min(.985,.55+.43*P.trail+A.level*.02), dt*60);
+      const k60=1-Math.pow(keep,1/(dt*60));
+      const pic=sty.pic?Math.max(.85,P.pic):P.pic;
+      const vals=[dt, t, rw/rh, P.flow*1.6*(.6+A.level*.8), .6+P.scale*4, (.3+P.speed*1.6)*sp, 2.5, P.push*A.bass*1.4,
+        burst, scat, A.high*.006, P.swirl*(1+A.mid*.3), +P.form, P.cx, P.cy, 1.5,
+        n, Math.floor(c.rnd()*16777215), pic, A.level, c1[0],c1[1],c1[2],0, c2[0],c2[1],c2[2],0, sty.inv, (.3+P.bright*2.4)*(rw*rh/n)*k60, keep, A.mid, bg[0],bg[1],bg[2],0];
+      for (let i=0;i<36;i++) UA[i]=vals[i];
+      const V=EM.output&&EM.output.view, picData=V&&V.data&&V.w===64?V.data:null;
+      let tex=null; try { tex=eng.step(rw,rh,UA,picData); } catch(e){ console.warn('Particle field step failed', e); }
+      if (!tex){ const was=eng.kind; eng.free(); eng=null; if (was==='gpu'){ gpuBroken=true; eng=makeGL(); if (eng) tex=eng.step(rw,rh,UA,picData); } if (!tex) return; }
+      g.canvas.__direct=tex;
+    }, get engine(){ return eng&&eng.kind; } };
+  }
+  if (EM.GEN && EM.GEN.GENS) EM.GEN.GENS['Particle field']={credit:'up to a million particles moved by the music (graphics chip)', make};
+
+  /* 🎲: new settings, and the look comes into the pool (and on screen) if it wasn't there */
+  function randomize(o={}){
+    const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(3);
+    S.set('vis.pf', {form:pick(['0','0','1','2','2','3']), amt:R(.55,1), flow:R(.25,.95), scale:R(.1,.8), speed:R(.25,.8), trail:R(.3,.9), push:R(.2,.9), burst:R(.2,.9),
+      scatter:R(0,.7), swirl:Math.random()<.5?R(0,.2):R(.2,.9), bright:R(.35,.75), pic:Math.random()<.35?R(.4,1):0, cx:Math.random()<.7?.5:R(.3,.7), cy:Math.random()<.7?.5:R(.35,.65)});
+    S.set('gen.nl', Object.assign({}, S.get('gen.nl')||{}, {pf:Math.random()<.4?'auto':pick(Object.keys(STYLES))}));
+    const L=Object.assign({}, S.raw('mod.links')); for (const x of Object.keys(L)) if (x.startsWith('vis.pf#')) delete L[x];
+    const src=()=>pick(['m1','m2','m3','m4','lfoSlow','bass','level','mid','centroid']);
+    if (Math.random()<.5) L['vis.pf#flow']={src:src(),amt:R(.1,.35),min:0,max:1,step:.01};
+    if (Math.random()<.35) L['vis.pf#swirl']={src:src(),amt:R(.1,.4)*(Math.random()<.5?-1:1),min:0,max:1,step:.01};
+    if (Math.random()<.25) L['vis.pf#cx']={src:pick(['m1','m2','lfoSlow']),amt:R(.05,.2),min:0,max:1,step:.01};
+    S.set('mod.links', L);
+    let m=EM.sources.pool.find(x=>x.name==='Particle field');
+    if (!m){ m=EM.sources.addGen('Particle field'); S.set('vis.genPool',[...new Set([...(S.get('vis.genPool')||[]),'Particle field'])]); if (EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+    if (o.show!==false && m && EM.editor.L.main!==m) EM.editor.show(m);
+  }
+  return { DEF, FORMS, STYLES, randomize, count, get gpuRefused(){ return GPU_BAD; }, _src:{SIM_WGSL,DRAW_WGSL,SHOW_WGSL} };
 })();
 
 /* ---- video/sources.js ---- */
@@ -5471,6 +5809,7 @@ EM.scenes = (function(){
     if (EM.warp && (S.get('vis.warp').on || Math.random()<.35)) EM.warp.randomize();
     if (EM.colour && (S.get('vis.col').on || Math.random()<.35)) EM.colour.randomize();
     if (EM.fstore && (S.get('vis.fs').on || Math.random()<.3)) EM.fstore.randomize();
+    if (EM.pf && (EM.sources.pool.some(m=>m.name==='Particle field') || Math.random()<.2)) EM.pf.randomize({show:false});
     if (EM.sources && Math.random()<.15 && !EM.sources.pool.some(m=>m.name==='Scope XY')){ EM.sources.addGen('Scope XY'); S.set('vis.genPool',[...new Set([...S.get('vis.genPool'),'Scope XY'])]); } }
   /* old visuals scene format -> paths */
   function fromVisuals(v){ const o={}; if (!v) return o;
@@ -5576,10 +5915,10 @@ EM.fe = (function(){
   S.define('fe.dur','auto',{label:'Piece length',options:{auto:'Short (about 40 bars)','1':'1 minute','2':'2 minutes','3':'3 minutes','5':'5 minutes','8':'8 minutes','10':'10 minutes','15':'15 minutes','20':'20 minutes','30':'30 minutes'}});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
   const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
-    mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
+    mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',pf:'Particle field',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
   const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^bw|^random-bw/,'bw'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
-    [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
+    [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.pf|^random-pf|^pf-/,'pf'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
   function groupOf(mv){ if (mv.t==='scene') return 'scenes'; if (mv.t==='patch'){ const p=EM.patches&&EM.patches.firstPath(mv.k); return p?groupOf({t:'set',k:p}):null; } const k=mv.k||''; for (const [re,g] of RULES) if (re.test(k)) return g; return null; }
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
@@ -5909,10 +6248,10 @@ EM.moods = (function(){
   /* The picture side of a mood: each mood belongs to a visual family that picks the generative sources in the pool, the
      visual preset, how fast it cuts, and which warps and colour looks the dice may land on. */
   const VFAM={
-    calm:{gens:['Liquid light','Ink bloom','Flow stipple','Contour lines','Point cloud','Acrylic pour','Moiré orbs','Orbs & trails'],preset:['Ambient drift','Liquid dream'],cut:['8','8','4'],fade:[.8,1.5],warp:[0,4,9,8],col:[0,6,7,7]},
-    psych:{gens:['Liquid light','Turing patterns','Acrylic pour','Op-art circles','Moiré orbs','Spiral blocks','Rotoreliefs','Orbs & trails'],preset:['Kaleido rave','Liquid dream'],cut:['4','2','4'],fade:[.3,1],warp:[2,3,1,4,2],col:[2,1,5,2]},
+    calm:{gens:['Liquid light','Ink bloom','Flow stipple','Contour lines','Point cloud','Particle field','Acrylic pour','Moiré orbs','Orbs & trails'],preset:['Ambient drift','Liquid dream'],cut:['8','8','4'],fade:[.8,1.5],warp:[0,4,9,8],col:[0,6,7,7]},
+    psych:{gens:['Liquid light','Particle field','Turing patterns','Acrylic pour','Op-art circles','Moiré orbs','Spiral blocks','Rotoreliefs','Orbs & trails'],preset:['Kaleido rave','Liquid dream'],cut:['4','2','4'],fade:[.3,1],warp:[2,3,1,4,2],col:[2,1,5,2]},
     glitch:{gens:['Disorder grid','Cut-up strips','Chance collage','Random walk','Event score','Scope XY','Squares & stripes','Voxel relief'],preset:['Glitch noise','Pixel drift'],cut:['onset','1','2'],fade:[0,.1],warp:[6,5,0,7],col:[4,3,5,4]},
-    club:{gens:['Oscillons','Harmonic dots','Op-art circles','Woven ribbons','Sliced weave','Mirrored chevrons','Squares & stripes','Scope XY'],preset:['Pulse','Lens grid','Clean cuts'],cut:['2','4','1'],fade:[0,.2],warp:[5,7,3,0],col:[1,5,0,2]},
+    club:{gens:['Oscillons','Particle field','Harmonic dots','Op-art circles','Woven ribbons','Sliced weave','Mirrored chevrons','Squares & stripes','Scope XY'],preset:['Pulse','Lens grid','Clean cuts'],cut:['2','4','1'],fade:[0,.2],warp:[5,7,3,0],col:[1,5,0,2]},
     organic:{gens:['Ink bloom','Rule drawing','Cube studies','Contour lines','Flow stipple','Sticker blobs','Harmonic dots','Rotoreliefs'],preset:['Clean cuts','Liquid dream','Ambient drift'],cut:['4','8','4'],fade:[.3,1],warp:[0,9,8,0],col:[0,7,2,0]}};
   const FAMOF=k=>/^(ambient|meditative|drone|oceanic|easy|st_(sleep|nap|med|calm|stress|ground))$/.test(k)?'calm'
     :/^(psych|kraut|prog|vapor|trance|deephouse|jazz|st_(lucid|hypna|obe|trance|flow|insight))$/.test(k)?'psych'
@@ -9131,7 +9470,7 @@ EM.uiVisuals = function(root){
   const addMedia=filePick('image/*,video/*,.mov,.mp4,.heic', true, async fs=>{ for (const f of fs){ try { if (f.type.startsWith('video')||/\.(mov|mp4|webm|m4v)$/i.test(f.name)) await EM.sources.addVideo(f); else await EM.sources.addImage(f); } catch(e){ toast("Couldn't open "+f.name); } } renderPool(); });
   const genSel=h('select',{'aria-label':'Generative source'}, Object.entries(EM.GEN.GENS).map(([n,g])=>h('option',{value:n},n+' ('+g.credit+')')));
   // look styles
-  const NLK={rd:'Turing',pour:'Pour',con:'Contours',stip:'Stipple',spir:'Spiral',orbs:'Orbs',stick:'Stickers',vox:'Relief',opart:'Op-art',cloud:'Cloud'};
+  const NLK={rd:'Turing',pour:'Pour',con:'Contours',stip:'Stipple',spir:'Spiral',orbs:'Orbs',stick:'Stickers',vox:'Relief',opart:'Op-art',cloud:'Cloud',pf:'Particles'};
   const styleRow=h('div',{class:'grid'}, Object.entries(NLK).filter(([k])=>EM.GEN.NL_STYLES[k]).map(([k,lab])=>{
     const sel=h('select',{'aria-label':lab+' style'}, h('option',{value:'auto'},'Auto'), Object.keys(EM.GEN.NL_STYLES[k]).map(n=>h('option',{},n)));
     sel.value=(S.get('gen.nl')||{})[k]||'auto'; sel.onchange=()=>S.set('gen.nl',Object.assign({},S.get('gen.nl')||{},{[k]:sel.value}));
@@ -9189,6 +9528,40 @@ EM.uiVisuals = function(root){
     const ei=document.getElementById('echoInfo'), inf=EM.pipeline.echoInfo; if (ei && inf && S.get('vis.fx.echo').on) ei.textContent=`Delay ${Math.round(inf.dly)} ms · buffer holds ${inf.bufferSec.toFixed(1)} s`; }, {phase:90, every:6});
   renderPool();
 };
+
+/* ---- ui/pf.js ---- */
+/* Electric Mountain · ui/pf.js — the Particle field panel on the Visuals tab (after Sources). */
+EM.uiPf = (function(){
+  const {h,slider,select,button,section,row,grid}=EM.ui, S=EM.state, X=EM.pf, P='vis.pf';
+  const sl=(k,label,min=0,max=1,step=.01)=>slider(P,{key:k,label,min,max,step});
+  function build(pane){
+    const status=h('p',{class:'sub',id:'gpuStatus'});
+    const say=()=>{ const m=EM.sources.pool.find(x=>x.name==='Particle field'), eng=m&&m.gen&&m.gen.engine;
+      status.textContent=EM.gpu.status+(eng?(eng==='gpu'?' · Particle field runs on WebGPU':' · Particle field runs on WebGL2 (fewer particles)'):'')+(X.gpuRefused?' · WebGPU refused the shaders here':''); };
+    EM.gpu.on('change',say); S.on('gen.gpu',say); setInterval(say,2000); say();
+    const styleSel=h('select',{'aria-label':'Particle style'}, h('option',{value:'auto'},'Auto (every 8 bars)'), Object.keys(X.STYLES).map(n=>h('option',{},n)));
+    const syncStyle=()=>{ styleSel.value=(S.get('gen.nl')||{}).pf||'auto'; }; syncStyle(); S.on('gen.nl',syncStyle);
+    styleSel.onchange=()=>S.set('gen.nl',Object.assign({},S.get('gen.nl')||{},{pf:styleSel.value}));
+    const add=()=>{ let m=EM.sources.pool.find(x=>x.name==='Particle field');
+      if (!m){ m=EM.sources.addGen('Particle field'); S.set('vis.genPool',[...new Set([...(S.get('vis.genPool')||[]),'Particle field'])]); if (EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+      EM.editor.show(m); };
+    const root=section('Particle field',{color:'grn',key:'pf',sub:'Up to a million particles on the graphics chip, carried by a flowing field. Bass pushes them out, beats burst them, hits scatter them, and they can take their colours from the picture. It is a look in the pool, so the music cuts to it like any other.'},
+      row(button('+ Show it',add,{learn:'pf-show',title:'Adds Particle field to the pool (if it isn\'t there) and puts it on screen'}), button('🎲 Randomize',()=>X.randomize(),{learn:'random-pf',title:'New particle settings and style, sometimes a mod link, and puts the look on screen'})),
+      status,
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'pf-shape'}, h('h3',{},'Form'),
+          grid(select(P,{key:'form',label:'Form',options:X.FORMS}), h('label',{class:'ctl select'},h('span',{class:'lab'},'Style'),styleSel),
+            sl('amt','Amount'), sl('bright','Brightness'), sl('trail','Trails'), sl('pic','Picture colours'), sl('cx','Centre left / right'), sl('cy','Centre down / up'))),
+        h('div',{class:'spunit','data-unit':'pf-move'}, h('h3',{},'Movement'),
+          grid(sl('flow','Flow'), sl('scale','Detail'), sl('speed','Speed'), sl('swirl','Spin'))),
+        h('div',{class:'spunit','data-unit':'pf-music'}, h('h3',{},'Music'),
+          grid(sl('push','Bass push'), sl('burst','Beat burst'), sl('scatter','Hit scatter')))),
+      row(select('gen.gpu',{label:'Graphics chip compute'})));
+    const src=pane.querySelector('[data-sec="sources"]'); if (src) src.after(root); else pane.append(root);
+    return root;
+  }
+  return { build };
+})();
 
 /* ---- ui/key.js ---- */
 /* Electric Mountain next · ui/key.js — the Shape & key panel on the Visuals tab (after Effect modules). */
@@ -10710,6 +11083,13 @@ EM.tour = (function(){
       {el:'[data-mod="arp"]',t:'Voices',b:`<p>Score, pad, spectral scanner, drums and texture each have an on switch, a sound and mappings: which picture feature moves which setting. The illi voices (Glide lead, Dark tape, Sub boom, Beatfreaq dust…) are in the Sound menus.</p>`},
       {el:'[data-sec="sampler"]',t:'Sampler',b:`<p>One sampler for sound and video: the next tour shows it.</p>`},
       {el:'#as-midiBtn',t:'MIDI out',b:`<p>Sends the score to your DAW or hardware: notes ch 1, pad ch 2, drums ch 10, sampler slots ch 11–16.</p>`}]},
+    pf:{name:'Particle field',sub:'Up to a million particles moved by the music',steps:[
+      {el:'[data-sec="pf"]',t:'Particle field',b:`<p>Up to a million particles on the graphics chip (about a quarter of that on a phone), carried by a flowing field that keeps changing. It is a look in the pool, so the music cuts to it like any other, and the warps, keys, feedback and renders all work on it. <em>+ Show it</em> puts it on screen.</p>`},
+      {el:'#gpuStatus',t:'Graphics chip',b:`<p>Shows whether it runs on <em>WebGPU</em> (the big counts) or <em>WebGL2</em> (fewer particles, same moves). Browsers without WebGPU, and any time the graphics chip resets, switch to WebGL2 by themselves without stopping the music. <em>Graphics chip compute</em> at the bottom can force WebGL2.</p>`},
+      {el:'[data-unit="pf-shape"]',t:'Form and style',b:`<p><em>Flow</em> lets them wander, <em>Rings</em> holds them on three circles, <em>Vortex</em> spins them round the centre, and <em>Picture</em> makes them gather where the picture is bright. <em>Style</em> picks the colours (Dust, Ember, Ice, Neon, Ink on paper, or the picture's own colours). <em>Picture colours</em> lets any style take colours from what the rig is showing, so the particles dissolve it. <em>Trails</em> sets how long their streaks stay.</p>`},
+      {el:'[data-unit="pf-move"]',t:'Movement',b:`<p><em>Flow</em> is how strongly the field carries them, <em>Detail</em> how small its swirls are, <em>Spin</em> turns everything round the centre.</p>`},
+      {el:'[data-unit="pf-music"]',t:'Music',b:`<p>Bass pushes them out from the centre, each beat bursts them, and hits between beats scatter them. Highs make them shimmer.</p>`},
+      {el:'[data-learn="random-pf"]',t:'Randomize',b:`<p>New settings and style, sometimes a mod link on Flow, Spin or the centre, and puts it on screen. <em>R</em> on Visuals and <em>Shift+R</em> can bring it in too, and moods add it to calm, psychedelic and club pools.</p>`}]},
     key:{name:'Shape & key',sub:'Cut shapes into the picture',steps:[
       {el:'[data-sec="key"]',t:'Shape & key',b:`<p>A shape cuts into the picture and gets filled with something else: the overlay source, a colour, or a changed copy of the picture itself.</p>`},
       {el:'[data-path="vis.key#shape"]',t:'Shape',b:`<p>Circle, box, diamond, polygon, star, ring, stripes, checker or wedges. <em>Tiles</em> repeats it across the screen; <em>Outline only</em> draws just the edge.</p>`},
@@ -10843,7 +11223,7 @@ EM.tour = (function(){
       {el:'[data-unit="spec-pitch"]',t:'Partials',b:`<p><em>Shift</em> moves every partial, <em>Stretch</em> spreads them apart into bells or squeezes them together, <em>Tilt</em> darkens or brightens, <em>Partials kept</em> leaves only the loudest peaks, and the <em>gate</em> removes the quiet ones.</p>`},
       {el:'[data-learn="random-spec"]',t:'Randomize',b:`<p>A new spectral sound, switched on, sometimes with a mod link on Shift or Smear. <em>R</em> on Sound and <em>Shift+R</em> can bring it in too.</p>`}]},
     visuals:{name:'Visuals',sub:'Sources, cuts and effects',steps:[
-      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud back to the older, slower way.</p>`},
+      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud back to the older, slower way. <em>Particle field</em> has its own panel just below.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
       {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings, and a <em>Patches</em> menu that saves that section's settings under a name and loads them back without touching the rest of the rig (Chaos Conductor can load patches too).</p>`},
@@ -10897,7 +11277,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
   const tours=()=>{ const L=PER.rig.map(k=>T[k]).filter(Boolean); return [L[0],...L.slice(1).sort((a,b)=>a.name.localeCompare(b.name))]; };
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -11099,7 +11479,7 @@ EM.app = (function(){
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
     try {
-    EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     } catch(e){ console.error('[boot]',e); offerFresh(); }
     try { keys(); } catch(e){ console.error(e); } EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
