@@ -3389,6 +3389,189 @@ void main(){ vec3 a=max(texelFetch(tAcc,ivec2(gl_FragCoord.xy),0).rgb,vec3(0.));
   return { DEF, FORMS, STYLES, randomize, count, get gpuRefused(){ return GPU_BAD; }, _src:{SIM_WGSL,DRAW_WGSL,SHOW_WGSL} };
 })();
 
+/* ---- video/fractal.js ---- */
+/* Electric Mountain · video/fractal.js — Fractal dive (illi asked 2026-12-26 after the @dyvr.fx "Dive 013" reel: an endless
+   zoom into a deep-red 3D fractal). One WebGL2 shader, ray-marched on the graphics chip, six kinds:
+     Sponge dive   Menger sponge, zooming into a corner. The sponge repeats itself there, so every cycle lands on the
+                   same picture again: with Loop set to a number of beats the dive loops exactly (good for reels).
+     Crystal dive  Sierpinski crystal (folded tetrahedron) zooming into a tip, twisted about the dive axis. Loops too.
+     Caves         Mandelbox flown round a closed path: folded cave walls and lattices. The path is a loop.
+     Mandelbulb    the 3D Mandelbrot, circled by the camera, its power breathing with the music.
+     Mandelbrot    the flat set, zooming deep into seahorse valley and back out.
+     Julia         the flat Julia set, its seed travelling round the edge of the Mandelbrot set.
+   The music: bass pushes the dive faster (free mode), mids bend the folds, highs sharpen the glow, beats give a soft
+   light pulse (gentle, never a full-frame flash), the brightest sound shifts the colours.
+   A pool look like any other: name 'Fractal dive', settings in vis.fr (Assign mod reaches 'vis.fr#k'), style in gen.nl.fr.
+   Phones (and the phone saver) render it smaller with fewer steps; renders use full quality. */
+EM.fractal = (function(){
+  const S=EM.state, G=EM.gl;
+  const DEF={type:'0', loop:'free', speed:.4, shape:.5, twist:.25, spin:.15, angle:.35, glow:.4, bright:.55, detail:.6, react:.6, hue:0, fog:.5};
+  S.define('vis.fr', DEF, {label:'Fractal dive'});
+  const TYPES={0:'Sponge dive (loops)',1:'Crystal dive (loops)',2:'Caves (Mandelbox)',3:'Mandelbulb',4:'Mandelbrot zoom (flat)',5:'Julia (flat)'};
+  const LOOPS={free:'Free (bass pushes it)','4':'Every 4 beats','8':'Every 8 beats','16':'Every 16 beats','32':'Every 32 beats','64':'Every 64 beats'};
+  /* styles: background + 5 colours (dark to light) */
+  const STYLES={
+    'Deep red':  {bg:'#060000', pal:['#260202','#8a0c0e','#e0241e','#ff6a40','#ffdcb4']},
+    'Bone':      {bg:'#0c0a08', pal:['#1d1813','#4f4336','#a08f78','#e2d6bf','#fff8ea']},
+    'Ice cave':  {bg:'#00040a', pal:['#021226','#0b3d6b','#2a8cc4','#8fe0ff','#f2fdff']},
+    'Gold leaf': {bg:'#050302', pal:['#1a0f02','#5e3806','#c07a12','#ffc94a','#fff3c2']},
+    'Neon':      {bg:'#04010a', pal:['#14002e','#5b0fb3','#ff2fa0','#2ef2d0','#f6ffb0']},
+    'Ink':       {bg:'#efe9dc', pal:['#efe9dc','#bfb6a4','#6e6455','#2a241e','#0d0b09'], ink:1},
+  };
+  if (EM.GEN && EM.GEN.NL_STYLES) EM.GEN.NL_STYLES.fr=STYLES;
+  const phone=()=>/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||matchMedia('(pointer:coarse)').matches;
+  const saving=()=>!!(EM.perf&&EM.perf.saving&&EM.perf.saving());
+  const rgb=h=>{ const n=parseInt(h.slice(1),16); return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255]; };
+
+  const VS='#version 300 es\nin vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }';
+  const FS=`#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uType,uPh,uT,uK,uTw,uSpin,uAng,uGlow,uBright,uSteps,uFog,uHue,uPulse,uHigh,uInk,uLen;
+uniform vec3 uBg,uP0,uP1,uP2,uP3,uP4;
+out vec4 o;
+mat2 r2(float a){ float c=cos(a), s=sin(a); return mat2(c,s,-s,c); }
+vec3 palAt(float i){ i=mod(floor(i),5.); return i<.5?uP0: i<1.5?uP1: i<2.5?uP2: i<3.5?uP3: uP4; }
+vec3 ramp(float x){ x=clamp(x,0.,.999)*4.; float i=floor(x); return mix(palAt(i),palAt(i+1.),smoothstep(0.,1.,fract(x))); }
+vec3 cyc(float x){ x=fract(x)*8.; float i=floor(x); float a=i<4.?i:8.-i, b=i<3.?i+1.:(i<7.?7.-i:1.); return mix(palAt(a),palAt(b),smoothstep(0.,1.,fract(x))); }
+vec3 rotAx(vec3 p, vec3 ax, float a){ float c=cos(a), s=sin(a); return p*c+cross(ax,p)*s+ax*dot(ax,p)*(1.-c); }
+const vec3 D3=vec3(.57735027);
+float gS, gZ; int gN; // scale per level; world/view zoom; levels
+/* ---- Menger sponge, cube [-1,1], corner (1,1,1) is a fixed point for any scale ---- */
+/* gN levels, plus one more faded in with the zoom phase: the finest level stays the same size on screen all cycle long,
+   so the end of a cycle matches its start */
+float boxd(vec3 p){ vec3 d=abs(p)-1.; return min(max(d.x,max(d.y,d.z)),0.)+length(max(d,0.)); }
+vec2 sponge(vec3 p){ float s=gS, m=1., tr=1e3, t2=1e3, d0=0.;
+  for (int i=0;i<9;i++){ if (i==gN) d0=boxd(p)/m; if (i>gN) break; p=abs(p); if (p.x<p.y) p.xy=p.yx; if (p.x<p.z) p.xz=p.zx; if (p.y<p.z) p.yz=p.zy;
+    p.xy=s*p.xy-(s-1.); p.z=s*p.z; if (p.z>.5*(s-1.)) p.z-=s-1.; m*=s; float q=dot(p-1.,p-1.); if (i<gN) tr=min(tr,q); if (i>0) t2=min(t2,q); }
+  return vec2(mix(d0,boxd(p)/m,uPh), mix(tr,t2,uPh)); }
+/* ---- Sierpinski crystal: tetrahedral folds, twisted about the (1,1,1) axis, so the tip (1,1,1) stays fixed ---- */
+vec2 crystal(vec3 p){ float s=gS, m=1., tr=1e3, t2=1e3, d0=0.;
+  for (int i=0;i<14;i++){ if (i==gN) d0=(length(p)-1.5)/m; if (i>gN) break; if (p.x+p.y<0.) p.xy=-p.yx; if (p.x+p.z<0.) p.xz=-p.zx; if (p.y+p.z<0.) p.zy=-p.yz;
+    p=rotAx(p,D3,uTw); p=s*p-(s-1.); m*=s; float q=length(p-1.); if (i<gN) tr=min(tr,q); if (i>0) t2=min(t2,q); }
+  return vec2(mix(d0,(length(p)-1.5)/m,uPh), mix(tr,t2,uPh)); }
+/* ---- Mandelbox ---- */
+vec2 mbox(vec3 p){ vec4 z=vec4(p,1.), c=z; float sc=uK, tr=1e3;
+  for (int i=0;i<11;i++){ z.xyz=clamp(z.xyz,-1.,1.)*2.-z.xyz; float r=dot(z.xyz,z.xyz);
+    if (r<.25) z*=4.; else if (r<1.) z/=r; z=z*sc+c; tr=min(tr,r); }
+  return vec2((length(z.xyz)-abs(sc-1.))/abs(z.w)-pow(abs(sc),-10.), tr); }
+/* ---- Mandelbulb ---- */
+vec2 bulb(vec3 p){ vec3 z=p; float dr=1., r=0., pw=uK, tr=1e3;
+  for (int i=0;i<8;i++){ r=length(z); if (r>2.) break; float th=acos(clamp(z.z/r,-1.,1.))*pw+uTw, ph=atan(z.y,z.x)*pw;
+    dr=pow(r,pw-1.)*pw*dr+1.; z=pow(r,pw)*vec3(sin(th)*cos(ph),sin(th)*sin(ph),cos(th))+p; tr=min(tr,dot(z,z)); }
+  return vec2(.5*log(max(r,1e-6))*r/dr, tr); }
+vec2 map(vec3 q){ // q in view space
+  if (uType<.5){ vec2 d=sponge(vec3(1.)+q*gZ); return vec2(d.x/gZ,d.y); }
+  if (uType<1.5){ vec2 d=crystal(vec3(1.)+q*gZ); return vec2(d.x/gZ,d.y); }
+  if (uType<2.5) return mbox(q);
+  return bulb(q); }
+vec3 nrm(vec3 p, float e){ vec2 k=vec2(1.,-1.); return normalize(k.xyy*map(p+k.xyy*e).x+k.yyx*map(p+k.yyx*e).x+k.yxy*map(p+k.yxy*e).x+k.xxx*map(p+k.xxx*e).x); }
+vec3 flat2(vec2 uv){ // Mandelbrot / Julia
+  vec2 z, c; float it=0., N=uSteps*1.6, tr=1e3;
+  if (uType<4.5){ float w=1.6*exp(-uLen*(.5-.5*cos(6.2831853*uPh))); vec2 T=vec2(-.743643887,.131825904); c=T+uv*w*r2(uSpin); z=vec2(0.); }
+  else { float a=6.2831853*uPh; vec2 card=vec2(.5*cos(a)-.25*cos(2.*a),.5*sin(a)-.25*sin(2.*a)); // the edge of the main cardioid
+    c=(card-vec2(.25,0.))*(.97+.06*uK)+vec2(.25,0.)+vec2(.01,.008)*uTw; z=uv*1.35*r2(uSpin); }
+  for (int i=0;i<400;i++){ if (float(i)>=N) break; z=vec2(z.x*z.x-z.y*z.y,2.*z.x*z.y)+c; tr=min(tr,abs(z.x*z.y)); if (dot(z,z)>256.) break; it++; }
+  if (it>=N) return mix(uBg, ramp(.25+.4*sqrt(tr)), .55);
+  float sm=it-log2(log2(dot(z,z)))+4.; float x=sm*.035+uHue;
+  vec3 col=cyc(x)*(.55+.45*uBright*1.6); col+=uGlow*uHigh*.25*palAt(4.);
+  return col; }
+void main(){
+  vec2 f=vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y), uv=(f-.5*uRes)/uRes.y; uv.y=-uv.y;
+  if (uType>3.5){ vec3 c=flat2(uv); c*=1.+uPulse*.12; o=vec4(clamp(c,0.,1.),1.); return; }
+  // camera
+  vec3 ro, ta, up=vec3(0.,1.,0.); float fov=1.35;
+  gS=uK; gZ=1.; gN=uType<.5?6:11;
+  if (uType<1.5){
+    // dive toward the fixed tip at (1,1,1): view space q, world = 1 + q*gZ, gZ = scale^-phase
+    gZ=pow(gS,-uPh);
+    vec3 out_=normalize(mix(D3, normalize(vec3(.18,1.,1.)), uAng)); if (uType>.5) out_=normalize(mix(D3,normalize(vec3(1.,.55,1.)),uAng));
+    ro=out_*(uType<.5?.9:.6); ta=vec3(0.); up=normalize(cross(cross(out_,vec3(0.,1.,0.)),out_)); fov=1.1;
+    float rl=uSpin*6.2831853+(uType>.5?-uTw*uPh:0.); ro=rotAx(ro,D3,rl); up=rotAx(up,D3,rl); // the crystal's copies turn by the twist each level: follow them // turning about the dive axis: a third of a turn is a symmetry
+  } else if (uType<2.5){
+    float a=6.2831853*uPh; ro=vec3(3.4*cos(a), 1.2*sin(2.*a)+.6, 3.4*sin(a))*(1.+.25*uAng); ta=vec3(.6*cos(a+1.4),.4*sin(a*2.+1.),.6*sin(a+1.4)); fov=1.25;
+    up=rotAx(up,normalize(ta-ro),.25*sin(a)+uSpin*6.2831853);
+  } else {
+    float a=6.2831853*uPh; float R=2.3-.55*uAng; ro=vec3(R*cos(a), .9*sin(a)+.3, R*sin(a)); ta=vec3(0.); fov=1.3; up=rotAx(up,normalize(ta-ro),uSpin*6.2831853);
+  }
+  vec3 ww=normalize(ta-ro), uu=normalize(cross(ww,up)), vv=cross(uu,ww), rd=normalize(uv.x*uu+uv.y*vv+fov*ww);
+  float t=0., glow=0., hit=0., stp=0., tmax=uType<1.5?4.:(uType<2.5?14.:6.), pix=1.2/uRes.y; vec2 h;
+  for (int i=0;i<200;i++){ if (float(i)>=uSteps) break; vec3 p=ro+rd*t; h=map(p); float th=pix*t*1.5+1e-4;
+    glow+=exp(-h.x*(uType<2.5?60.:40.))*.02; if (h.x<th){ hit=1.; break; } t+=h.x*(uType<2.5?.85:.75); stp++; if (t>tmax) break; }
+  vec3 bg=uBg+ramp(.15)*.08*(1.-length(uv));
+  vec3 col=bg;
+  if (hit>.5){ vec3 p=ro+rd*t, n=nrm(p, max(pix*t,1e-4)); float ao=0., sc=t*.06+.002;
+    for (int k=1;k<5;k++){ float hk=sc*float(k); ao+=(hk-map(p+n*hk).x)/hk*pow(.6,float(k)); } ao=clamp(1.-ao*.9,0.,1.); ao=mix(ao,1.-stp/uSteps,.3);
+    vec3 L=normalize(uu*.5+vv*.8-ww*.6); float di=max(dot(n,L),0.), sp=pow(max(dot(reflect(rd,n),L),0.),24.), rim=pow(1.-max(dot(n,-rd),0.),3.);
+    float tc=uType<1.5?sqrt(h.y)*.35:(uType<2.5?sqrt(h.y)*.45:sqrt(h.y)*.5);
+    vec3 base=ramp(fract(tc+uHue)*.75+.12);
+    float fill=max(dot(n,normalize(-uu*.6-vv*.2-ww*.5)),0.)*.35+.25*(.5+.5*dot(n,vv));
+    col=base*(.25+1.25*di+fill)*(.3+.7*ao)*(.7+uBright*1.4)+ramp(.95)*sp*.45+ramp(.75)*rim*.35;
+    float fog=1.-exp(-t*t*(.02+uFog*(uType<1.5?.9:.06)));
+    col=mix(col,bg,fog);
+  }
+  col+=ramp(.7)*glow*uGlow*(.6+uHigh*.8+uPulse*.5);
+  col*=1.+uPulse*.12;
+  if (uInk>.5) col=mix(uBg,col,clamp(length(col-uBg)*1.4,0.,1.));
+  o=vec4(clamp(col,0.,1.),1.); }`;
+
+  function make(){
+    let ph=0, si=0, beats=0, pulse=0, tw=0, spin=0, rollF=0, T=null, err=false; const cur={};
+    const glide=(k,tg,dt)=>{ if (!cur[k]) cur[k]=tg.slice(); for (let j=0;j<3;j++) cur[k][j]+=(tg[j]-cur[k][j])*Math.min(1,dt*2.5); return cur[k]; };
+    return { draw(g,w,h,c){
+      const gl=G.gl; if (!gl || err){ g.fillStyle='#111'; g.fillRect(0,0,w,h); g.fillStyle='#aaa'; g.font=`${Math.round(h/24)}px sans-serif`; g.fillText('Fractal dive needs WebGL2',w*.05,h*.5); return; }
+      const P=Object.assign({},DEF,S.get('vis.fr')), A=c.A, dt=Math.min(.1,Math.max(1/240,c.dt||1/60)), ty=+P.type, re=P.react;
+      // style: Auto moves on every 32 beats, colours glide
+      if (c.beat){ beats++; if (beats%32===0) si++; }
+      const names=Object.keys(STYLES), set=(S.get('gen.nl')||{}).fr, sty=STYLES[set&&set!=='auto'&&STYLES[set]?set:names[si%names.length]];
+      const pal=sty.pal.map((x,i)=>glide('p'+i,rgb(x),dt)), bg=glide('bg',rgb(sty.bg),dt);
+      // the dive: locked to beats (exact loops) or free, where the bass pushes it on
+      const sp=.5+(c.speed??.5), bms=c.beatMs||500;
+      if (P.loop!=='free') ph+=dt*1000/(bms*(+P.loop||8));
+      else ph+=dt*(.03+P.speed*.32)*(1+A.bass*re*1.5)*sp;
+      ph-=Math.floor(ph);
+      if (EM.fractal._ph!=null) ph=EM.fractal._ph; // tests pin the phase
+      pulse=Math.max(pulse*Math.pow(.03,dt), c.beat?re:(c.onset?re*.4:0));
+      tw+=((P.twist-.5)*1.4+(A.mid-.3)*re*.6-tw)*Math.min(1,dt*3);
+      if (P.loop==='free'){ rollF+=dt*(P.spin-.5)*.16*sp; rollF-=Math.floor(rollF); spin=rollF; }
+      else { const k=Math.round((P.spin-.5)*4); spin=ty===1?0:ph*k*(ty<1?1/3:1); }   // a third of a turn is a symmetry of the sponge dive; full turns for Caves and Mandelbulb; the crystal already turns with its twist
+      // shape per kind (kept steady in loop mode so the loop stays exact; the mids still bend Caves and Mandelbulb)
+      const m=P.loop==='free'?(A.mid-.3)*re:0, sh=P.shape;
+      const K = ty===0 ? 3+(sh-.5)*.5+m*.15 : ty===1 ? 2+(sh-.5)*.3+m*.1 : ty===2 ? -1.5-sh*1.1+(A.mid-.3)*re*.12 : ty===3 ? 5+sh*5+(A.mid-.3)*re*1.2 : sh;
+      const twist = ty===1 ? (P.loop==='free'?tw:(P.twist-.5)*1.4) : ty===3 ? tw*2+ph*6.2832 : tw;
+      // quality: phones and the phone saver render smaller with fewer steps; offline renders get the most
+      const off=EM.offline&&EM.offline.on, ph1=phone()&&!off, sv=saving()&&!off;
+      const q=off?Math.max(.75,P.detail):P.detail;
+      const sc=(ph1?(sv?.32:.42):(.4+q*.45))*(w>1700?.85:1), rw=Math.max(96,Math.round(w*sc)), rh=Math.max(64,Math.round(h*sc));
+      const steps=Math.round((ty>3?60:(ph1?(sv?40:56):70))+q*(ty>3?140:(ph1?20:90)));
+      let Pg; try { Pg=G.program('fractal', FS, VS); } catch(e){ err=true; console.warn('Fractal dive shader', e); return; }
+      T=G.fit(T,rw,rh);
+      G.draw(Pg,T,{uRes:[rw,rh], uType:ty, uPh:ph, uT:c.t||0, uK:K, uTw:twist, uSpin:spin, uAng:P.angle, uGlow:P.glow*(1+A.high*re), uBright:P.bright,
+        uSteps:steps, uFog:P.fog, uHue:P.hue+(A.centroid||0)*re*.25, uPulse:Math.min(1,pulse)*.8, uHigh:A.high||0, uInk:sty.ink?1:0, uLen:8.5+sh*1.5,
+        uBg:bg, uP0:pal[0], uP1:pal[1], uP2:pal[2], uP3:pal[3], uP4:pal[4]});
+      g.canvas.__direct=T.tex;
+    }, get phase(){ return ph; } };
+  }
+  if (EM.GEN && EM.GEN.GENS) EM.GEN.GENS['Fractal dive']={credit:'endless zoom into a 3D fractal (sponge, crystal, Mandelbox caves, Mandelbulb) or the flat Mandelbrot and Julia sets', make};
+
+  function show(o={}){ let m=EM.sources.pool.find(x=>x.name==='Fractal dive');
+    if (!m){ m=EM.sources.addGen('Fractal dive'); S.set('vis.genPool',[...new Set([...(S.get('vis.genPool')||[]),'Fractal dive'])]); if (EM.uiVisuals&&EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+    if (o.show!==false && m && EM.editor.L.main!==m) EM.editor.show(m); return m; }
+  /* 🎲: new settings and style, sometimes a mod link, and the look comes into the pool (and on screen) */
+  function randomize(o={}){
+    const pick=a=>a[Math.floor(Math.random()*a.length)], R=(a,b)=>+(a+Math.random()*(b-a)).toFixed(3);
+    S.set('vis.fr', {type:pick(['0','0','1','1','2','2','3','4','5']), loop:pick(['free','free','8','16','32']), speed:R(.2,.75), shape:R(.15,.85), twist:R(.2,.8), spin:R(.3,.7),
+      angle:R(0,.8), glow:R(.15,.7), bright:R(.4,.75), detail:S.raw('vis.fr').detail??DEF.detail, react:R(.35,.9), hue:Math.random()<.6?0:R(0,1), fog:R(.25,.75)});
+    S.set('gen.nl', Object.assign({}, S.get('gen.nl')||{}, {fr:Math.random()<.35?'auto':pick(Object.keys(STYLES))}));
+    const L=Object.assign({}, S.raw('mod.links')); for (const x of Object.keys(L)) if (x.startsWith('vis.fr#')) delete L[x];
+    const src=()=>pick(['m1','m2','m3','m4','lfoSlow','bass','level','mid','centroid']);
+    if (Math.random()<.4) L['vis.fr#glow']={src:src(),amt:R(.1,.35),min:0,max:1,step:.01};
+    if (Math.random()<.3) L['vis.fr#hue']={src:pick(['lfoSlow','m1','m2','centroid']),amt:R(.05,.25),min:0,max:1,step:.01};
+    S.set('mod.links', L);
+    show(o);
+  }
+  return { DEF, TYPES, LOOPS, STYLES, randomize, show, _fs:FS };
+})();
+
 /* ---- video/sources.js ---- */
 /* Electric Mountain next · video/sources.js
    The source pool: images, videos, camera, generative looks, sampler clips.
@@ -5810,6 +5993,7 @@ EM.scenes = (function(){
     if (EM.colour && (S.get('vis.col').on || Math.random()<.35)) EM.colour.randomize();
     if (EM.fstore && (S.get('vis.fs').on || Math.random()<.3)) EM.fstore.randomize();
     if (EM.pf && (EM.sources.pool.some(m=>m.name==='Particle field') || Math.random()<.2)) EM.pf.randomize({show:false});
+    if (EM.fractal && (EM.sources.pool.some(m=>m.name==='Fractal dive') || Math.random()<.2)) EM.fractal.randomize({show:false});
     if (EM.sources && Math.random()<.15 && !EM.sources.pool.some(m=>m.name==='Scope XY')){ EM.sources.addGen('Scope XY'); S.set('vis.genPool',[...new Set([...S.get('vis.genPool'),'Scope XY'])]); } }
   /* old visuals scene format -> paths */
   function fromVisuals(v){ const o={}; if (!v) return o;
@@ -5915,10 +6099,10 @@ EM.fe = (function(){
   S.define('fe.dur','auto',{label:'Piece length',options:{auto:'Short (about 40 bars)','1':'1 minute','2':'2 minutes','3':'3 minutes','5':'5 minutes','8':'8 minutes','10':'10 minutes','15':'15 minutes','20':'20 minutes','30':'30 minutes'}});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
   const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
-    mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',pf:'Particle field',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
+    mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',pf:'Particle field',fr:'Fractal dive',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
   const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^bw|^random-bw/,'bw'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
-    [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.pf|^random-pf|^pf-/,'pf'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
+    [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.pf|^random-pf|^pf-/,'pf'],[/^vis\.fr|^random-fr|^fr-/,'fr'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
   function groupOf(mv){ if (mv.t==='scene') return 'scenes'; if (mv.t==='patch'){ const p=EM.patches&&EM.patches.firstPath(mv.k); return p?groupOf({t:'set',k:p}):null; } const k=mv.k||''; for (const [re,g] of RULES) if (re.test(k)) return g; return null; }
   const skipped=mv=>{ const g=groupOf(mv); return !!g && (S.get('fe.skip')||[]).includes(g); };
@@ -6248,8 +6432,8 @@ EM.moods = (function(){
   /* The picture side of a mood: each mood belongs to a visual family that picks the generative sources in the pool, the
      visual preset, how fast it cuts, and which warps and colour looks the dice may land on. */
   const VFAM={
-    calm:{gens:['Liquid light','Ink bloom','Flow stipple','Contour lines','Point cloud','Particle field','Acrylic pour','Moiré orbs','Orbs & trails'],preset:['Ambient drift','Liquid dream'],cut:['8','8','4'],fade:[.8,1.5],warp:[0,4,9,8],col:[0,6,7,7]},
-    psych:{gens:['Liquid light','Particle field','Turing patterns','Acrylic pour','Op-art circles','Moiré orbs','Spiral blocks','Rotoreliefs','Orbs & trails'],preset:['Kaleido rave','Liquid dream'],cut:['4','2','4'],fade:[.3,1],warp:[2,3,1,4,2],col:[2,1,5,2]},
+    calm:{gens:['Liquid light','Ink bloom','Flow stipple','Contour lines','Point cloud','Particle field','Fractal dive','Acrylic pour','Moiré orbs','Orbs & trails'],preset:['Ambient drift','Liquid dream'],cut:['8','8','4'],fade:[.8,1.5],warp:[0,4,9,8],col:[0,6,7,7]},
+    psych:{gens:['Liquid light','Particle field','Fractal dive','Turing patterns','Acrylic pour','Op-art circles','Moiré orbs','Spiral blocks','Rotoreliefs','Orbs & trails'],preset:['Kaleido rave','Liquid dream'],cut:['4','2','4'],fade:[.3,1],warp:[2,3,1,4,2],col:[2,1,5,2]},
     glitch:{gens:['Disorder grid','Cut-up strips','Chance collage','Random walk','Event score','Scope XY','Squares & stripes','Voxel relief'],preset:['Glitch noise','Pixel drift'],cut:['onset','1','2'],fade:[0,.1],warp:[6,5,0,7],col:[4,3,5,4]},
     club:{gens:['Oscillons','Particle field','Harmonic dots','Op-art circles','Woven ribbons','Sliced weave','Mirrored chevrons','Squares & stripes','Scope XY'],preset:['Pulse','Lens grid','Clean cuts'],cut:['2','4','1'],fade:[0,.2],warp:[5,7,3,0],col:[1,5,0,2]},
     organic:{gens:['Ink bloom','Rule drawing','Cube studies','Contour lines','Flow stipple','Sticker blobs','Harmonic dots','Rotoreliefs'],preset:['Clean cuts','Liquid dream','Ambient drift'],cut:['4','8','4'],fade:[.3,1],warp:[0,9,8,0],col:[0,7,2,0]}};
@@ -9470,7 +9654,7 @@ EM.uiVisuals = function(root){
   const addMedia=filePick('image/*,video/*,.mov,.mp4,.heic', true, async fs=>{ for (const f of fs){ try { if (f.type.startsWith('video')||/\.(mov|mp4|webm|m4v)$/i.test(f.name)) await EM.sources.addVideo(f); else await EM.sources.addImage(f); } catch(e){ toast("Couldn't open "+f.name); } } renderPool(); });
   const genSel=h('select',{'aria-label':'Generative source'}, Object.entries(EM.GEN.GENS).map(([n,g])=>h('option',{value:n},n+' ('+g.credit+')')));
   // look styles
-  const NLK={rd:'Turing',pour:'Pour',con:'Contours',stip:'Stipple',spir:'Spiral',orbs:'Orbs',stick:'Stickers',vox:'Relief',opart:'Op-art',cloud:'Cloud',pf:'Particles'};
+  const NLK={rd:'Turing',pour:'Pour',con:'Contours',stip:'Stipple',spir:'Spiral',orbs:'Orbs',stick:'Stickers',vox:'Relief',opart:'Op-art',cloud:'Cloud',pf:'Particles',fr:'Fractal'};
   const styleRow=h('div',{class:'grid'}, Object.entries(NLK).filter(([k])=>EM.GEN.NL_STYLES[k]).map(([k,lab])=>{
     const sel=h('select',{'aria-label':lab+' style'}, h('option',{value:'auto'},'Auto'), Object.keys(EM.GEN.NL_STYLES[k]).map(n=>h('option',{},n)));
     sel.value=(S.get('gen.nl')||{})[k]||'auto'; sel.onchange=()=>S.set('gen.nl',Object.assign({},S.get('gen.nl')||{},{[k]:sel.value}));
@@ -9558,6 +9742,31 @@ EM.uiPf = (function(){
           grid(sl('push','Bass push'), sl('burst','Beat burst'), sl('scatter','Hit scatter')))),
       row(select('gen.gpu',{label:'Graphics chip compute'})));
     const src=pane.querySelector('[data-sec="sources"]'); if (src) src.after(root); else pane.append(root);
+    return root;
+  }
+  return { build };
+})();
+
+/* ---- ui/fractal.js ---- */
+/* Electric Mountain · ui/fractal.js — the Fractal dive panel on the Visuals tab (after Particle field). */
+EM.uiFractal = (function(){
+  const {h,slider,select,button,section,row,grid}=EM.ui, S=EM.state, X=EM.fractal, P='vis.fr';
+  const sl=(k,label,min=0,max=1,step=.01)=>slider(P,{key:k,label,min,max,step});
+  function build(pane){
+    const styleSel=h('select',{'aria-label':'Fractal style'}, h('option',{value:'auto'},'Auto (every 8 bars)'), Object.keys(X.STYLES).map(n=>h('option',{},n)));
+    const syncStyle=()=>{ styleSel.value=(S.get('gen.nl')||{}).fr||'auto'; }; syncStyle(); S.on('gen.nl',syncStyle);
+    styleSel.onchange=()=>S.set('gen.nl',Object.assign({},S.get('gen.nl')||{},{fr:styleSel.value}));
+    const root=section('Fractal dive',{color:'red',key:'fr',sub:'An endless zoom into a fractal, drawn on the graphics chip. Sponge and Crystal dive into a point where the shape repeats itself, so with Loop set to a number of beats every cycle lands on the same picture again (a clip that loops). Caves fly round the folds of a Mandelbox, Mandelbulb circles the 3D Mandelbrot, and the flat Mandelbrot and Julia sets zoom and morph. Bass pushes the dive, mids bend the folds, highs light the glow.'},
+      row(button('+ Show it',()=>X.show(),{learn:'fr-show',title:'Adds Fractal dive to the pool (if it isn\'t there) and puts it on screen'}), button('🎲 Randomize',()=>X.randomize(),{learn:'random-fr',title:'New fractal kind, settings and style, sometimes a mod link, and puts the look on screen'})),
+      h('div',{class:'spunits'},
+        h('div',{class:'spunit','data-unit':'fr-kind'}, h('h3',{},'Fractal'),
+          grid(select(P,{key:'type',label:'Kind',options:X.TYPES}), h('label',{class:'ctl select'},h('span',{class:'lab'},'Style'),styleSel),
+            sl('shape','Shape'), sl('twist','Twist'), sl('angle','Angle'), sl('spin','Roll'))),
+        h('div',{class:'spunit','data-unit':'fr-dive'}, h('h3',{},'Dive'),
+          grid(select(P,{key:'loop',label:'Loop',options:X.LOOPS}), sl('speed','Speed (free)'), sl('react','Music'))),
+        h('div',{class:'spunit','data-unit':'fr-light'}, h('h3',{},'Light'),
+          grid(sl('bright','Brightness'), sl('glow','Glow'), sl('fog','Depth fog'), sl('hue','Colour shift'), sl('detail','Detail')))));
+    const after=pane.querySelector('[data-sec="pf"]')||pane.querySelector('[data-sec="sources"]'); if (after) after.after(root); else pane.append(root);
     return root;
   }
   return { build };
@@ -11083,6 +11292,11 @@ EM.tour = (function(){
       {el:'[data-mod="arp"]',t:'Voices',b:`<p>Score, pad, spectral scanner, drums and texture each have an on switch, a sound and mappings: which picture feature moves which setting. The illi voices (Glide lead, Dark tape, Sub boom, Beatfreaq dust…) are in the Sound menus.</p>`},
       {el:'[data-sec="sampler"]',t:'Sampler',b:`<p>One sampler for sound and video: the next tour shows it.</p>`},
       {el:'#as-midiBtn',t:'MIDI out',b:`<p>Sends the score to your DAW or hardware: notes ch 1, pad ch 2, drums ch 10, sampler slots ch 11–16.</p>`}]},
+    fr:{name:'Fractal dive',sub:'An endless zoom into a fractal that moves with the music',steps:[
+      {el:'[data-sec="fr"]',t:'Fractal dive',b:`<p>An endless dive into a fractal, ray-marched on the graphics chip. It is a look in the pool, so the music cuts to it like any other, and the warps, keys, feedback and renders all work on it. <em>+ Show it</em> puts it on screen, <em>🎲</em> picks a new kind, style and settings.</p>`},
+      {el:'[data-unit="fr-kind"]',t:'Kind and style',b:`<p><em>Sponge dive</em> zooms into a corner of a Menger sponge and <em>Crystal dive</em> into the tip of a folded crystal. Both repeat themselves there, so the dive never runs out. <em>Caves</em> flies round the folds of a Mandelbox, <em>Mandelbulb</em> circles the 3D Mandelbrot, and the flat <em>Mandelbrot zoom</em> and <em>Julia</em> sets zoom and morph. <em>Shape</em> changes the folds, <em>Twist</em> turns them, <em>Angle</em> moves the camera, <em>Roll</em> spins the view. <em>Style</em> picks the colours (Deep red, Bone, Ice cave, Gold leaf, Neon, Ink).</p>`},
+      {el:'[data-unit="fr-dive"]',t:'Dive and loop',b:`<p><em>Loop</em> set to a number of beats makes each cycle of the dive land on the same picture again, in time with the music, so a clip of that many beats loops without a seam (best with Sponge or Crystal dive). <em>Free</em> lets the bass push the dive faster. <em>Music</em> sets how much the sound moves it: bass, mids bend the folds, highs light the glow, beats give a soft pulse.</p>`},
+      {el:'[data-unit="fr-light"]',t:'Light',b:`<p><em>Glow</em> lights the edges, <em>Depth fog</em> fades the far parts into the background, <em>Colour shift</em> slides the colours along the style. <em>Detail</em> trades sharpness for speed; phones and the phone saver draw it smaller by themselves, and renders always use full detail.</p>`}]},
     pf:{name:'Particle field',sub:'Up to a million particles moved by the music',steps:[
       {el:'[data-sec="pf"]',t:'Particle field',b:`<p>Up to a million particles on the graphics chip (about a quarter of that on a phone), carried by a flowing field that keeps changing. It is a look in the pool, so the music cuts to it like any other, and the warps, keys, feedback and renders all work on it. <em>+ Show it</em> puts it on screen.</p>`},
       {el:'#gpuStatus',t:'Graphics chip',b:`<p>Shows whether it runs on <em>WebGPU</em> (the big counts) or <em>WebGL2</em> (fewer particles, same moves). Browsers without WebGPU, and any time the graphics chip resets, switch to WebGL2 by themselves without stopping the music. <em>Graphics chip compute</em> at the bottom can force WebGL2.</p>`},
@@ -11223,7 +11437,7 @@ EM.tour = (function(){
       {el:'[data-unit="spec-pitch"]',t:'Partials',b:`<p><em>Shift</em> moves every partial, <em>Stretch</em> spreads them apart into bells or squeezes them together, <em>Tilt</em> darkens or brightens, <em>Partials kept</em> leaves only the loudest peaks, and the <em>gate</em> removes the quiet ones.</p>`},
       {el:'[data-learn="random-spec"]',t:'Randomize',b:`<p>A new spectral sound, switched on, sometimes with a mod link on Shift or Smear. <em>R</em> on Sound and <em>Shift+R</em> can bring it in too.</p>`}]},
     visuals:{name:'Visuals',sub:'Sources, cuts and effects',steps:[
-      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud back to the older, slower way. <em>Particle field</em> has its own panel just below.</p>`},
+      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light, Spiral blocks, Moiré orbs, Voxel relief and Point cloud back to the older, slower way. <em>Particle field</em> and <em>Fractal dive</em> have their own panels just below.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
       {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings, and a <em>Patches</em> menu that saves that section's settings under a name and loads them back without touching the rest of the rig (Chaos Conductor can load patches too).</p>`},
@@ -11277,7 +11491,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
   const tours=()=>{ const L=PER.rig.map(k=>T[k]).filter(Boolean); return [L[0],...L.slice(1).sort((a,b)=>a.name.localeCompare(b.name))]; };
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -11479,7 +11693,7 @@ EM.app = (function(){
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
     try {
-    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiFractal.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     } catch(e){ console.error('[boot]',e); offerFresh(); }
     try { keys(); } catch(e){ console.error(e); } EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
