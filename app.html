@@ -65,7 +65,7 @@ details.fold{margin:6px 0;border-top:1px solid var(--rule)} details.fold summary
 .scenebtns{display:grid;grid-template-columns:repeat(3,1fr);gap:4px} .scenebtns button{font-size:12px;padding:6px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#efefe9;color:#111;padding:10px 14px;border-radius:4px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:90vw}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-#savetoast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#efefe9;color:#111;padding:10px 12px;border-radius:6px;display:flex;gap:10px;align-items:center;z-index:51}
+#savetoast{flex-wrap:wrap;max-width:calc(100vw - 24px);z-index:9500!important;position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#efefe9;color:#111;padding:10px 12px;border-radius:6px;display:flex;gap:10px;align-items:center;z-index:51}
 .tname{display:block;color:var(--dim);font-size:12px;margin:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .seekrow{display:flex;gap:8px;align-items:center} .time{font:12px ui-monospace,monospace;color:var(--dim);white-space:nowrap}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* touch layout: picture on top, panel below, bigger targets */
@@ -5334,7 +5334,7 @@ EM.scenes = (function(){
     EM.store.set(KEY,user); EM.store.set('em2-imported',1); return n; }
   /* settings persistence (everything with save !== false), debounced */
   let t=0; function persist(){ clearTimeout(t); t=setTimeout(()=>EM.store.set(SET, S.snapshot(m=>m.save!==false)), 400); }
-  function restore(){ const s=EM.store.get(SET); if (s) S.apply(s,'restore'); S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
+  function restore(){ const s=EM.store.get(SET); if (s) for (const p in s){ try { S.apply({[p]:s[p]},'restore'); } catch(e){ console.error('[restore] '+p,e); } } S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
   return { snapshot, apply, recall, save, del, all, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
     addBuiltin(name, fn, o={}){ builtins.push({name, builtin:true, fn, group:o.group}); }, refresh:()=>changed(), get current(){ return current; }, on:(t,f)=>ev.addEventListener(t,f) };
 })();
@@ -5478,7 +5478,7 @@ EM.fe = (function(){
       enter(next(), now); } }
   EM.loop.add('fe', tick, {phase:13});
   function play(){ playing=true; idx=-1; dir=1; xy=[0,0]; ev.dispatchEvent(new Event('state')); }
-  function stop(){ playing=false; idx=-1; glides=[]; ev.dispatchEvent(new Event('state')); ev.dispatchEvent(new CustomEvent('step',{detail:-1})); }
+  function stop(fromLoop){ const was=playing; playing=false; idx=-1; glides=[]; if (was&&!fromLoop&&!(EM.offline&&EM.offline.on)&&EM.hush){ EM.hush.stop(); if (EM.synth&&EM.synth.running) EM.synth.go(); } ev.dispatchEvent(new Event('state')); ev.dispatchEvent(new CustomEvent('step',{detail:-1})); }
   function init(){ if (EM.synth && EM.synth.onState) EM.synth.onState(()=>{ if (EM.audio.isOffline||(EM.offline&&EM.offline.on)) return; if (S.get('fe.withLoop')){ if (EM.synth.running && !playing) play(); else if (!EM.synth.running && playing) stop(); } }); }
   // offline renders: start from the top with the render's own clock, and put the live playhead back after
   let offSave=null;
@@ -5738,12 +5738,18 @@ EM.moods = (function(){
   for (const [k,[n,bpm,sc,beat,en,look,st]] of Object.entries(ST)) M['st_'+k]={name:'State · '+n,bpm,sc,beat,energy:en,slow:beat?2:3,look,
     prefer:['bw.on','space.tex.on','poly.on','phys.on','gran.on','space.echo.on','move.on'],avoid:beat?CALM:CALM.concat('pl.bm.on'),
     style:Object.assign({'bw.state':k,'bw.on':true},beat?{}:{'pl.bm.on':false},st)};
-  const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).map(([k,m])=>({[k]:m.name})));
+  const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([k,m])=>({[k]:m.name})));
   S.define('fe.mood','none',{label:'Mood',options:OPTS});
   const get=k=>M[k]||null;
   function apply(k, full, bpm, sc){ const m=M[k]; if (!m) return;
     if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=sc&&m.sc.includes(sc)?sc:pick(m.sc); if (m.key!=null) p.key=m.key; S.set('synth.p',p,'fe');
+      const en=m.energy, calm=en<.35, noisy=/noise|concrete|micro|experimental|hardcore|nowave|avant|glitch/.test(k);
+      Object.assign(p,{'drum.on':!!m.beat&&Math.random()<.35+en*.4, 'pad.on':true, 'arp.on':m.beat?Math.random()<.5+en*.4:Math.random()<.35, 'noise.on':noisy||Math.random()<.1, 'spec.on':calm&&Math.random()<.4,
+        'pad.wave':pick(calm?['sine','triangle','em-octave','em-hollow','em-dark']:['sawtooth','square','em-dark','em-octave','triangle']),
+        'arp.wave':pick(calm?['sine','triangle','em-glide','pluck','em-beep']:['square','sawtooth','fm','em-buzz','em-beep','pluck']),
+        'drum.kit':pick(en>.6?['analog','tight','boom']:['em-dust','em-sub','analog','tight'])}); S.set('synth.p',p,'fe');
       if (m.kit&&EM.kit&&EM.kit.load) EM.kit.load(m.kit);
+      if (!m.beat){ set('pl.bm.on',false); for (let i=1;i<=4;i++) if (S.meta('seq.s'+i+'.on')) set('seq.s'+i+'.on',false); }
       if (m.beat){ const b=m.beat; set('pl.bm.x',b.x); set('pl.bm.y',b.y); set('pl.bm.chaos',b.chaos||0); set('pl.bm.swing',b.swing||0); set('pl.bm.on',true); }
       if (m.look){ set('char.look',m.look); set('char.amt',+r(.4,.75).toFixed(2)); set('char.on',true); } }
     for (const [p,v] of Object.entries(m.style)) set(p,v);
@@ -5753,7 +5759,23 @@ EM.moods = (function(){
     const kept=list.filter(([key])=>!m.avoid.some(a=>hit(key,a))); const rank=key=>{ const i=m.prefer.findIndex(pt=>hit(key,pt)); return i<0?99:i+Math.random()*1.5; };
     return kept.map(x=>[rank(x[0]),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]); }
   const resolve=k=>k==='random'?pick(Object.keys(M)):k;
-  return { M, OPTS, get, apply, devs, resolve, list:()=>Object.entries(M).map(([k,m])=>[k,m.name]) };
+  return { M, OPTS, get, apply, devs, resolve, list:()=>Object.entries(M).map(([k,m])=>[k,m.name]).sort((a,b)=>a[1].localeCompare(b[1])) };
+})();
+
+/* ---- core/hush.js ---- */
+/* Electric Mountain · core/hush.js — Stop means stop. When the loop or the Chaos Conductor stops, everything that plays by
+   itself (players, generators, sequencers, voices, granular, brainwave, freezes) is switched off and remembered; the next
+   ▶ Start the loop brings back what was playing. */
+EM.hush = (function(){
+  const S=EM.state;
+  const PATHS=['pl.bm.on','pl.arp.on','gp.ns.on','gp.mut.on','seq.s1.on','seq.s2.on','seq.s3.on','seq.s4.on','gran.on','wcv.on','wcv.drone','phys.on','poly.on','bw.on','spec.on','pv.on','voc.on'];
+  const FREEZE=['space.echo.freeze','spec.freeze','gran.freeze'];
+  let saved=null;
+  function stop(){ const was=PATHS.filter(p=>S.meta(p)&&S.get(p)); if (was.length) saved=was;
+    for (const p of was) S.set(p,false,'hush'); for (const p of FREEZE) if (S.meta(p)&&S.get(p)) S.set(p,false,'hush');
+    if (S.meta('space.echo.fb')&&+S.get('space.echo.fb')>=1) S.set('space.echo.fb',.9,'hush'); }
+  function resume(){ if (!saved) return; for (const p of saved) if (S.meta(p)) S.set(p,true,'hush'); saved=null; }
+  return { stop, resume, PATHS };
 })();
 
 /* ---- ui/controls.js ---- */
@@ -6857,7 +6879,7 @@ EM.synthLoop = (function(){
     AS=EM.AS=EM.makeAS();
     const stateFns=[];
     EM.synth={ get running(){ return AS.isRunning(); }, S:AS.S, get F(){ return AS.F; }, tap:()=>AS.tap(), AS,
-      async go(){ await EM.audio.init(); await EM.audio.resume(); await AS.startStop(); const on=AS.isRunning(), t=EM.track;
+      async go(){ await EM.audio.init(); await EM.audio.resume(); await AS.startStop(); const on=AS.isRunning(), t=EM.track; if (EM.hush&&!(EM.offline&&EM.offline.on)){ if (on) EM.hush.resume(); else { EM.hush.stop(); if (EM.fe&&EM.fe.playing) EM.fe.stop(true); } }
         if (t.file && !t.micLive){ if (on && !t.playing) t.play().catch(()=>{}); else if (!on && t.playing) t.pause(); } },
       onState:f=>stateFns.push(f), random };
     window.EM_go=()=>EM.synth.go();
@@ -8818,7 +8840,7 @@ EM.bw = (function(){
     alert:{n:'Wide awake and energized',d:'Lifts theta up to high beta, a morning coffee.',path:[6,20],mins:10,end:'hold',mode:'iso',car:300,noise:.08,spin:.1,tone:.38},
     insight:{n:'Insight / peak awareness',d:'Gamma at 40 Hz, the rhythm linked with moments of insight.',path:[18,40],mins:8,end:'hold',mode:'iso',car:320,noise:.05,spin:.15,tone:.33},
     ground:{n:'Grounded presence',d:'Holds the 7.8 Hz Schumann rhythm on a low, steady carrier.',path:[7.83,7.83],mins:15,end:'hold',mode:'binaural',car:128,noise:.25,spin:0,tone:.35}};
-  D('state','none',{label:'State of consciousness',options:Object.assign({none:'— choose a state —'},Object.fromEntries(Object.entries(STATES).map(([k,v])=>[k,v.n])))});
+  D('state','none',{label:'State of consciousness',options:Object.assign({none:'— choose a state —'},Object.fromEntries(Object.entries(STATES).sort((a,b)=>a[1].n.localeCompare(b[1].n)).map(([k,v])=>[k,v.n])))});
   const PATH={relax:[18,10],med:[10,6],sleep:[10,6,2],wake:[6,18],focus:[10,18,10]};
 
   const SRC=`
@@ -9524,7 +9546,7 @@ EM.uiBw = (function(){
       row(toggle(P('on'),{label:'On'}), select(P('mode')), button('🎲 Randomize',()=>EM.bw.randomize(),{learn:'random-bw',title:'A new beat rate or journey, tones and source, switched on'})),
       h('div',{class:'pvread'}, dot, rd), bands,
       h('div',{class:'spunit','data-unit':'bw-states'}, h('h3',{},'States of consciousness'), row(select(P('state'))), sdesc,
-        h('div',{class:'row bwstates'}, ...Object.entries(EM.bw.STATES).map(([k,s])=>button(s.n,()=>EM.bw.state(k),{learn:'bw-st-'+k,title:s.d})))),
+        h('div',{class:'row bwstates'}, ...Object.entries(EM.bw.STATES).sort((a,b)=>a[1].n.localeCompare(b[1].n)).map(([k,s])=>button(s.n,()=>EM.bw.state(k),{learn:'bw-st-'+k,title:s.d})))),
       h('div',{class:'spunits'},
         h('div',{class:'spunit','data-unit':'bw-tone'}, h('h3',{},'Beat tones'), grid(slider(P('beat')), slider(P('carrier')), toggle(P('inkey'),{label:'In key'}), slider(P('tone')), slider(P('noise')), slider(P('spin')), slider(P('level')))),
         h('div',{class:'spunit','data-unit':'bw-sync'}, h('h3',{},'Synchronize a sound'), grid(select(P('src')), slider(P('int')))),
@@ -9617,7 +9639,7 @@ EM.uiKit = (function(){
     if (!strip||strip.ctx!==c){ const st=A.strip('kitpads',{label:'Kit pads'}); strip={ctx:c, in:st.input}; if (EM.uiMix&&EM.uiMix.render) EM.uiMix.render(); }
     if (!K.play(k, c.currentTime+.005, .9, c, strip.in)) K.hit(k); }
   function build(after){
-    const kits=Object.fromEntries([...Object.keys(K.KITS),'Custom'].map(n=>[n,n]));
+    const kits=Object.fromEntries([...Object.keys(K.KITS).sort((a,b)=>a.localeCompare(b)),'Custom'].map(n=>[n,n]));
     const cards=K.SLOTS.map((s,k)=>{ const p='kit.'+s, pad=h('button',{type:'button',class:'kitpad','data-learn':'kit-pad-'+s,title:'Play the '+K.SLABEL[s].toLowerCase()},SH[k]);
       pad.addEventListener('pointerdown',e=>{ e.preventDefault(); pad.classList.add('hit'); setTimeout(()=>pad.classList.remove('hit'),120); audition(k); });
       pad.addEventListener('click',e=>{ if (e.detail===0) audition(k); });   // keyboard, MIDI learn and Chaos Conductor presses
@@ -10478,7 +10500,7 @@ EM.tour = (function(){
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
       {el:'#stage',t:'That’s it',b:`<p>The other tours show each part in detail. The <em>Tour</em> button at the top brings this menu back.</p>`}]},
     loop:{name:'The loop',sub:'Sound and picture playing each other',steps:[
-      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}.</p>`},
+      {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.</p>`},
       {el:'.flow',t:'Both directions',b:`<p>The bars show sound reaching the visuals and the visuals reaching the synth. ${tap} Sound or Visuals to jump to that tab.</p>`},
       {el:'[data-path="synth.p#look"]',t:'Synth looks at',b:`<p>Left: the synth reads its own picture. Right: it reads the finished visuals, closing the loop. In between mixes both.</p>`},
       {el:'.eyes',t:'What the synth sees',b:`<p>The scan line plays this like a graphic score: bright spots become notes, colour picks chords, texture and motion play drums.</p>`},
@@ -10647,7 +10669,7 @@ EM.tour = (function(){
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
       {el:'.fepads',t:'Steps',b:`<p>The lit pad is playing, with a bar showing how far through it is. ${tap} a pad to edit it below.</p>`},
       {el:'.feed',t:'Moves',b:`<p>Each move has a type and a target. <em>Move a slider</em> can jump or <em>Glide</em> to its value across the step. ▶ tries a move now; <em>Chance</em> is how likely the step's moves fire.</p>`},
-      {el:'[data-learn="fe-play"]',t:'Play',b:`<p>Starts the piece from step 1. To render it, switch on <em>Starts with the loop</em> or press Play, then render: the render plays it from the top.</p>`}]},
+      {el:'[data-learn="fe-play"]',t:'Play',b:`<p>Starts the piece from step 1. Stop ends it and silences everything that plays by itself (players, voices, sequencers, granular, brainwave), and stops the loop. <em>🎬 Render piece</em> renders it from the top.</p>`}]},
     char:{name:'Character & master',sub:'One look for sound and picture, a pattern gate, and mastering',steps:[
       {el:'[data-sec="char"]',t:'Character & master',b:`<p>The very end of the chain, after everything else.</p>`},
       {el:'[data-unit="char-look"]',t:'Character',b:`<p>One look and one <em>Amount</em> for the whole rig, sound and picture together: tape, worn cassette, vinyl, VHS, old film, AM radio, telephone, 8-bit, broadcast TV, dream haze, surveillance cam. Switch off <em>Sound</em> or <em>Picture</em> to use only one half.</p>`},
@@ -10678,7 +10700,7 @@ EM.tour = (function(){
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
   const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
-  const tours=()=>PER.rig.map(k=>T[k]);
+  const tours=()=>{ const L=PER.rig.map(k=>T[k]).filter(Boolean); return [L[0],...L.slice(1).sort((a,b)=>a.name.localeCompare(b.name))]; };
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
   const mk=id=>{ const d=document.createElement('div'); d.id=id; document.body.appendChild(d); return d; };
@@ -10764,7 +10786,7 @@ EM.app = (function(){
     const sname=h('input',{type:'text',placeholder:'Scene name','aria-label':'Scene name'});
     const imp=filePick('.json,application/json',false,async([f])=>{ try { toast((await EM.scenes.importFile(f))+' scenes imported'); } catch(e){ toast("That file isn't a scene file."); } });
     const allSel=h('select',{'aria-label':'All scenes'}); const fillAll=()=>{ const g={}; for (const s of EM.scenes.all()){ const k=s.builtin?(s.group||'Linked scenes'):'My scenes'; (g[k]=g[k]||[]).push(s); }
-      allSel.replaceChildren(h('option',{value:''},'All scenes…'),...Object.entries(g).map(([k,l])=>h('optgroup',{label:k},...l.map(s=>h('option',{},s.name))))); }; EM.scenes.on('change',fillAll); fillAll();
+      allSel.replaceChildren(h('option',{value:''},'All scenes…'),...Object.entries(g).map(([k,l])=>h('optgroup',{label:k},...l.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(s=>h('option',{},s.name))))); }; EM.scenes.on('change',fillAll); fillAll();
     allSel.onchange=()=>{ if (allSel.value) EM.scenes.recall(allSel.value); allSel.value=''; };
     const flash=button('Flash',()=>{},{learn:'flash'}); flash.onpointerdown=()=>S.set('vis.flashHeld',true); for (const e of ['pointerup','pointerleave','pointercancel']) flash.addEventListener(e,()=>S.set('vis.flashHeld',false));
     const tapB=button('Tap',()=>{ const b=EM.clock.tap(); tapB.textContent=b?'Tap · '+b:'Tap'; },{learn:'tap'});
@@ -10815,6 +10837,20 @@ EM.app = (function(){
     else if (EM.synth) EM.synth.random(); else EM.scenes.randomizeVisuals();
   }
   async function boot(){
+    // Safe start: if the last start never finished (saved settings froze or broke it), set those settings aside and start fresh.
+    // Scenes, patches, combis and MIDI are separate and untouched; the set-aside settings can be restored from the notice.
+    const BOOT='em2-booting'; let fresh=false;
+    try { if (localStorage.getItem(BOOT)||/[?&]safe\b/.test(location.search)){ const s=localStorage.getItem('em2-settings'); if (s){ localStorage.setItem('em2-settings-backup',s); localStorage.removeItem('em2-settings'); fresh=true; } } localStorage.setItem(BOOT,String(Date.now())); } catch(e){}
+    const booted=()=>{ try { localStorage.removeItem(BOOT); } catch(e){} };
+    setTimeout(()=>{ if (EM.loop.frame>8) booted(); }, 3000);
+    addEventListener('pagehide',()=>{ if (EM.loop.frame>8&&EM.loop.stats.fps>=3) booted(); });
+    if (fresh) setTimeout(()=>{ const bar=h('div',{id:'savetoast',role:'status'}, h('span',{},'The rig started fresh: your last settings stopped it from loading. Scenes and patches are safe.'),
+        h('button',{onclick:()=>{ try { localStorage.setItem('em2-settings',localStorage.getItem('em2-settings-backup')); localStorage.removeItem(BOOT); } catch(e){} location.replace(location.pathname); }},'Restore settings'),
+        h('button',{onclick:()=>bar.remove()},'OK')); document.body.append(bar); }, 800);
+    let offered=false; const offerFresh=()=>{ if (offered||fresh) return; offered=true; setTimeout(()=>{ const bar=h('div',{id:'savetoast',role:'alert'}, h('span',{},'Something in your saved settings stopped part of the rig from loading.'),
+        h('button',{onclick:()=>{ try { const s=localStorage.getItem('em2-settings'); if (s) localStorage.setItem('em2-settings-backup',s); localStorage.removeItem('em2-settings'); } catch(e){} location.replace(location.pathname); }},'Start fresh (scenes and patches are kept)'),
+        h('button',{onclick:()=>bar.remove()},'Ignore')); document.body.append(bar); }, 600); };
+    const early=e=>{ if (performance.now()<15000) offerFresh(); }; addEventListener('error',early); setTimeout(()=>removeEventListener('error',early),15000);
     document.body.classList.toggle('phone',phone);
     for (const id of ['track','mic']) S.define('mix.ch.'+id, EM.audio.P0(), {label:id});
     const L=layout();
@@ -10831,8 +10867,10 @@ EM.app = (function(){
     if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
+    try {
     EM.uiVisuals(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
-    keys(); EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
+    } catch(e){ console.error('[boot]',e); offerFresh(); }
+    try { keys(); } catch(e){ console.error(e); } EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
   }
   return { boot, get view(){ return view; }, get tabs(){ return TABS; }, randomTab };
