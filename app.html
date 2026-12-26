@@ -5392,7 +5392,7 @@ EM.fe = (function(){
   const LENS={'0.5':'½ bar','1':'1 bar','2':'2 bars','4':'4 bars','8':'8 bars','16':'16 bars'};
   const MODES={fwd:'Forward',pp:'Ping-pong',rnd:'Random',drunk:'Drunk (±1)',xy:'Cartesian (4×4: X every step, Y when X wraps)'};
   const ENDS={loop:'Loop',stop:'Stop at the end',hold:'Hold the last step'};
-  const TYPES={scene:'Recall a scene',patch:'Load a device patch',on:'Switch on',off:'Switch off',tog:'Flip on / off',press:'Press a button',set:'Move a slider'};
+  const TYPES={scene:'Recall a scene',patch:'Load a device patch',on:'Switch on',off:'Switch off',tog:'Flip on / off',press:'Press a button',set:'Move a slider',mood:'Set a mood'};
   const blank=()=>({len:'2',prob:1,moves:[]});
   S.define('fe.steps', Array.from({length:8},blank), {label:'Chaos Conductor steps'});
   S.define('fe.n', 8, {min:1,max:MAX,step:1,label:'Steps'});
@@ -5457,6 +5457,7 @@ EM.fe = (function(){
     else if (mv.t==='patch'){ const [sec,nm]=String(mv.k).split('::'); if (EM.patches) EM.patches.load(sec,nm); }
     else if (mv.t==='on') power(mv.k,true); else if (mv.t==='off') power(mv.k,false); else if (mv.t==='tog') power(mv.k,!isOn(mv.k));
     else if (mv.t==='press') press(mv.k);
+    else if (mv.t==='mood'){ if (EM.moods) EM.moods.apply(mv.k, !!mv.full, mv.bpm); }
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
@@ -5502,13 +5503,15 @@ EM.fe = (function(){
     const SND=[['gran.on','random-gran'],['wcv.on','random-wcv'],['phys.on','random-phys'],['poly.on','random-poly'],['pv.on','random-pv'],['dist.on','random-dist'],['move.on','random-move'],['spec.on','random-spec'],['space.echo.on','random-echo'],['space.tex.on','random-tex'],['space.flt.on','random-flt'],
         ...[1,2,3,4].map(i=>['seq.s'+i+'.on','random-cart-'+i])].filter(([k])=>S.meta(k.split('#')[0]));
     const VIS=[['vis.warp#on','random-warp'],['vis.col#on','random-colour'],['vis.key#on','random-key'],['vis.fs#on','random-fs'],['vis.fx.vfb#on','random-modules']].filter(([k])=>S.meta(k.split('#')[0]));
-    const sh=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(x=>x[1]), snd=sh(SND), vis=sh(VIS);
+    const MO=EM.moods, mood=MO?MO.resolve(S.get('fe.mood')):'none', MD=MO&&MO.get(mood);
+    const sh=a=>a.map(x=>[Math.random(),x]).sort((p,q)=>p[0]-q[0]).map(x=>x[1]), snd=MD?MO.devs(mood,sh(SND)):sh(SND), vis=sh(VIS);
+    if (!snd.length) snd.push(['space.echo.on','random-echo']);
     const glide=(k,v)=>({t:'set',k,v,glide:true}), jump=(k,v)=>({t:'set',k,v,glide:false});
     const sl=sliders(), has=k=>sl.some(s=>s[0]===k), mv=[];
     const linked=EM.scenes.all().filter(s=>s.builtin&&(s.group==='Linked scenes'||s.group==='Tape and microsound')).map(s=>s.name);
     // Piece length: the plain piece is about 38 bars; longer pieces stretch steps (up to 4x) and add build, peak and break cycles
-    const dur=S.get('fe.dur'), barS=beatMs()*4/1000, T=dur==='auto'?38:Math.max(8,+dur*60/barS), f=T/38;
-    const cyc=Math.max(1,Math.min(4,Math.round(Math.sqrt(f)))), nb=3, np=4;
+    const mBpm=MD?Math.round(MD.bpm[0]+Math.random()*(MD.bpm[1]-MD.bpm[0])):0, dur=S.get('fe.dur'), barS=MD?240/mBpm:beatMs()*4/1000, T=dur==='auto'?38:Math.max(8,+dur*60/barS), f=T/38;
+    const cyc=Math.max(1,Math.min(4,Math.round(Math.sqrt(f)))), nb=3, np=MD?Math.max(2,Math.round(4*(.5+MD.energy))):4;
     const P=[];
     // intro: a scene, most things off, one sound and one picture device in
     P.push({len:'4',prob:1,moves:[...(linked.length?[{t:'scene',k:pick(linked)}]:[]), ...snd.slice(1).map(([k])=>({t:'off',k})), ...vis.slice(1).map(([k])=>({t:'off',k})),
@@ -5529,6 +5532,10 @@ EM.fe = (function(){
     // outro: thin out and fade
     P.push({len:'4',prob:1,moves:[...snd.slice(1).map(([k])=>({t:'off',k})), ...vis.slice(1).map(([k])=>({t:'off',k})), ...(has('space.echo.fb')?[{t:'on',k:'space.echo.on'},glide('space.echo.fb',.85)]:[]), ...(has('vis.master')?[glide('vis.master',0)]:[])]});
     P.push({len:'2',prob:1,moves:[{t:'off',k:'loop'}, ...snd.slice(0,1).map(([k])=>({t:'off',k}))]});
+    if (MD){   // the mood: set up at the top, re-asserted after every step's dice; calm moods drop the cuts and take longer steps
+      for (const st of P){ if (MD.energy<.35) st.moves=st.moves.filter(m=>m.k!=='cut-main'); if (!MD.beat) st.moves=st.moves.filter(m=>!/^random-cart|^seq\./.test(m.k)||m.t==='off'); st.moves.push({t:'mood',k:mood});
+        if (dur==='auto'&&MD.slow!==1) st.len=String(Math.max(1,Math.min(16,(+st.len)*MD.slow))); }
+      P[0].moves.unshift({t:'mood',k:mood,full:true,bpm:mBpm}); }
     for (const st of P) st.moves=st.moves.filter(m=>!skipped(m));
     if (P.length>MAX){ const out=P.slice(-3); P.length=MAX-3; P.push(...out); }
     // fit the time: stretch (or shrink) the middle steps, then add peak steps, until the piece is about T bars long
@@ -5540,10 +5547,118 @@ EM.fe = (function(){
         if (P.length>=MAX) break; const pk={len:String(Math.min(16,Math.max(1,2**Math.floor(Math.log2(Math.max(1,T-sum())))))),prob:1,moves:[{t:'press',k:pick(vis)[1]},{t:'press',k:pick(snd)[1]},{t:'press',k:'cut-main'}].filter(m=>!skipped(m))};
         P.splice(2+Math.floor(Math.random()*(P.length-4)),0,pk); } }
     S.set('fe.steps',P); S.set('fe.n',P.length); S.set('fe.mode','fwd'); S.set('fe.end','stop');
-    return {n:P.length, sec:Math.round(P.reduce((a,st)=>a+(+st.len),0)*barS)}; }
+    return {mood:MD?MD.name:'', n:P.length, sec:Math.round(P.reduce((a,st)=>a+(+st.len),0)*barS)}; }
 
-  return { init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
+  const moodList=()=>EM.moods?EM.moods.list():[];
+  return { moodList, init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
     get playing(){ return playing; }, get idx(){ return idx; }, get progress(){ return playing&&idx>=0?Math.min(1,(lastNow-t0)/Math.max(1,dur)):0; } };
+})();
+
+/* ---- core/moods.js ---- */
+/* Electric Mountain · core/moods.js — moods for the Chaos Conductor. A mood is a style the conductor plays in:
+   its tempo range and scale, drum kit and beat (or no beat), which devices it leans on or leaves out, how busy the
+   piece is, and a handful of settings that give each device that character (a bowed glass, a fuzz matrix, a choir).
+   'setup' runs once at the top of the piece; 'style' runs again after each step's dice, so re-rolls stay in the mood. */
+EM.moods = (function(){
+  const S=EM.state, r=(a,b)=>a+Math.random()*(b-a), pick=a=>a[Math.floor(Math.random()*a.length)];
+  const set=(k,v)=>{ if (typeof v==='function') v=v(); const i=k.indexOf('#'); if (i<0){ if (S.meta(k)) S.set(k,v,'fe'); return; } const p=k.slice(0,i); if (!S.meta(p)) return; S.set(p,Object.assign({},S.raw(p),{[k.slice(i+1)]:v}),'fe'); };
+  const rr=(a,b,d=2)=>()=>+r(a,b).toFixed(d), one=(...a)=>()=>pick(a);
+  /* beat: Beat map spot; kit: drum kit; prefer/avoid: device keys (avoid can end in * for a family) */
+  const M={
+    ambient:{name:'Ambient',bpm:[60,80],sc:['lydian','major','dorian','pentatonic major'],beat:null,energy:.25,slow:2,look:'dream',
+      prefer:['space.tex.on','gran.on','poly.on','spec.on','space.echo.on','move.on'],avoid:['dist.on','seq.*'],
+      style:{'poly.eng':'shape','poly.att':rr(.8,1.8),'poly.rel':rr(1.5,3.5),'poly.detune':rr(.3,.7),'poly.cut':rr(.3,.55),'space.tex.morph':rr(0,.2),'space.tex.decay':rr(.75,.95),'space.tex.mix':rr(.35,.55),'move.mode':'chorus','gran.size':rr(.6,.9),'gran.dens':rr(.5,.8),'pl.bm.on':false}},
+    experimental:{name:'Experimental',bpm:[70,130],sc:['phrygian','whole tone','hirajoshi','chromatic'],beat:{x:.4,y:.8,chaos:.5},kit:'Glitch',energy:.6,slow:1,look:'tv',
+      prefer:['wcv.on','phys.on','gran.on','spec.on','move.on','pv.on'],avoid:[],
+      style:{'phys.rain':rr(.3,.8),'phys.stretch':rr(.3,1),'wcv.fold':rr(.4,.9),'gp.mut.on':true,'gp.mut.amt':rr(.3,.6)}},
+    noise:{name:'Noise',bpm:[90,160],sc:['chromatic','phrygian'],beat:null,energy:.95,slow:1,look:'radio',
+      prefer:['dist.on','gran.on','spec.on','wcv.on','space.echo.on','move.on'],avoid:['poly.on'],
+      style:{'dist.lo':one('fuzz','fold'),'dist.mid':one('fuzz','crush','fold'),'dist.hi':one('crush','rect'),'dist.dlo':rr(.7,1),'dist.dmid':rr(.7,1),'dist.dhi':rr(.6,1),'dist.mix':1,
+        'space.echo.fb':rr(.9,1.05),'wcv.fold':rr(.8,1),'wcv.ring':rr(.5,1),'gran.dens':rr(.8,1),'gran.size':rr(.05,.3),'pl.bm.on':false}},
+    meditative:{name:'Meditative',bpm:[50,66],sc:['pentatonic major','pentatonic minor','lydian'],beat:null,energy:.12,slow:2,look:'film',
+      prefer:['phys.on','poly.on','space.tex.on','space.echo.on','spec.on'],avoid:['dist.on','seq.*','wcv.on'],
+      style:{'phys.model':one('strike','strike','bow'),'phys.mat':one('bell','glass','bottle','gong'),'phys.decay':rr(.75,.95),'phys.rain':rr(0,.25),'poly.eng':'choir','poly.vowel':rr(.5,1),'poly.att':rr(1,2),'poly.rel':rr(2,4),
+        'space.tex.decay':rr(.8,.95),'space.tex.mix':rr(.3,.5),'move.on':false,'pl.bm.on':false}},
+    jazz:{name:'Spiritual jazz',bpm:[80,112],sc:['dorian','mixolydian','pentatonic minor'],beat:{x:.45,y:.5,chaos:.15,swing:.42},kit:'Jazz',energy:.5,slow:1,look:'vinyl',
+      prefer:['poly.on','phys.on','space.tex.on','space.echo.on','move.on'],avoid:['dist.on'],
+      style:{'pl.arp.on':true,'pl.arp.chord':one('ninth','seventh','quartal'),'pl.arp.pat':one('random','converge','updown'),'pl.arp.rate':one('0.3333','0.1667','0.5'),'pl.arp.target':one('poly','phys'),
+        'poly.eng':'fm','poly.alg':one('3','2'),'poly.r2':1,'poly.index':rr(.2,.45),'phys.model':one('bow','pluck'),'gp.bass.on':true,'gp.bass.slide':rr(.1,.4),'pl.rt.on':true}},
+    aggressive:{name:'Aggressive',bpm:[140,175],sc:['phrygian','minor','harmonic minor'],beat:{x:.85,y:.3,chaos:.3},kit:'Sub & lasers',energy:1,slow:1,look:'surveil',
+      prefer:['dist.on','seq.*','wcv.on','move.on','gran.on'],avoid:['space.tex.on'],
+      style:{'dist.lo':'tube','dist.mid':'fuzz','dist.hi':'crush','dist.dlo':rr(.5,.8),'dist.dmid':rr(.6,.9),'dist.mix':rr(.7,1),'move.mode':'flanger','gp.bass.on':true,'gp.bass.dens':rr(.7,1)}},
+    idm:{name:'IDM',bpm:[100,140],sc:['minor','dorian','lydian'],beat:{x:.6,y:1,chaos:.55,swing:.15},kit:'Glitch',energy:.75,slow:1,look:'bit8',
+      prefer:['seq.*','phys.on','poly.on','gran.on','spec.on','move.on'],avoid:[],
+      style:{'gp.mut.on':true,'gp.mut.what':'rhythm','gp.mut.every':one('1','2'),'pl.rt.on':true,'pl.echo.on':true,'pl.echo.pitch':one(12,7,-5,5),'poly.eng':'fm','phys.model':one('strike','pluck'),'phys.mat':one('metal','glass','wood')}},
+    concrete:{name:'Musique concrète',bpm:[60,100],sc:['chromatic','whole tone'],beat:null,energy:.5,slow:1,look:'tape',
+      prefer:['gran.on','spec.on','space.echo.on','pv.on','phys.on'],avoid:['seq.*','poly.on'],
+      style:{'gran.splice':rr(.5,1),'gran.pitch':one(-12,-7,0,5,12),'gran.size':rr(.2,.7),'space.echo.pitch':one(-12,-5,7,12),'space.echo.wob':rr(.2,.6),'phys.model':'strike','phys.mat':one('wood','plate','metal'),'pl.bm.on':false}},
+    micro:{name:'Microsound',bpm:[60,120],sc:['chromatic','whole tone','hirajoshi'],beat:null,energy:.4,slow:1,look:'tv',
+      prefer:['gran.on','phys.on','spec.on','space.tex.on'],avoid:['seq.*','dist.on','poly.on'],
+      style:{'gran.size':rr(0,.15),'gran.dens':rr(.6,1),'gran.jit':rr(.4,1),'gran.spread':rr(.3,1),'phys.model':'strike','phys.mat':one('glass','metal','bottle'),'phys.rain':rr(.7,1),'phys.decay':rr(.1,.4),'spec.blur':rr(.5,.9),'pl.bm.on':false}},
+    postrock:{name:'Post rock',bpm:[70,100],sc:['major','lydian','mixolydian'],beat:{x:.5,y:.1,chaos:.05},kit:'Arena rock',energy:.55,slow:2,look:'film',
+      prefer:['poly.on','space.echo.on','space.tex.on','move.on','dist.on','gp.ns.on'],avoid:[],
+      style:{'poly.eng':'shape','poly.table':rr(.45,.6),'poly.detune':rr(.3,.6),'poly.cut':rr(.45,.75),'space.echo.fb':rr(.5,.75),'dist.lo':'tube','dist.mid':'tube','dist.dlo':rr(.2,.45),'dist.dmid':rr(.3,.5),'move.mode':one('chorus','tremolo'),'pl.arp.on':true,'pl.arp.pat':one('up','updown'),'pl.arp.target':'poly'}},
+    postpunk:{name:'Post punk',bpm:[128,160],sc:['minor','dorian','phrygian'],beat:{x:.55,y:0,chaos:.05},kit:'Punk & hardcore',energy:.7,slow:1,look:'film',
+      prefer:['seq.*','move.on','space.echo.on','dist.on','poly.on'],avoid:['space.tex.on'],
+      style:{'move.mode':'chorus','move.depth':rr(.5,.8),'gp.bass.on':true,'gp.bass.dens':rr(.6,.9),'gp.bass.slide':0,'gp.bass.oct':rr(.1,.4),'space.echo.mix':rr(.2,.35),'dist.lo':'tube','dist.dlo':rr(.2,.4)}},
+    hardcore:{name:'Hardcore',bpm:[160,200],sc:['minor','phrygian'],beat:{x:.9,y:.15,chaos:.2},kit:'Punk & hardcore',energy:1,slow:.5,look:'cassette',
+      prefer:['dist.on','seq.*','wcv.on'],avoid:['space.tex.on','poly.on','move.on'],
+      style:{'dist.lo':'fuzz','dist.mid':'fuzz','dist.hi':'tube','dist.dlo':rr(.6,.9),'dist.dmid':rr(.7,1),'dist.mix':1,'gp.bass.on':true,'gp.bass.dens':rr(.8,1)}},
+    nowave:{name:'No wave',bpm:[110,150],sc:['chromatic','phrygian','whole tone'],beat:{x:.6,y:.7,chaos:.6},kit:'Punk & hardcore',energy:.8,slow:1,look:'radio',
+      prefer:['wcv.on','dist.on','seq.*','pv.on','space.echo.on'],avoid:['space.tex.on'],
+      style:{'wcv.ring':rr(.5,1),'wcv.fold':rr(.4,.8),'dist.lo':'fuzz','dist.mid':'rect','dist.dmid':rr(.5,.9),'pv.mode':'semi','pv.h1':one(1,6,11),'pv.h2':one(-1,-6,13),'gp.mut.on':true}},
+    vapor:{name:'Vaporwave',bpm:[60,85],sc:['major','lydian','dorian'],beat:{x:.35,y:.15,chaos:.05,swing:.2},kit:'Lo-fi tape',energy:.35,slow:2,look:'vhs',
+      prefer:['poly.on','move.on','space.tex.on','space.echo.on','gran.on'],avoid:['dist.on','wcv.on'],
+      style:{'pl.arp.on':true,'pl.arp.chord':one('seventh','ninth'),'pl.arp.pat':'chord','pl.arp.rate':'1','pl.arp.target':'poly','poly.eng':one('fm','shape'),'poly.alg':'5','poly.att':rr(.05,.3),'poly.rel':rr(.8,2),'move.mode':'chorus','move.depth':rr(.4,.8),'space.echo.wob':rr(.3,.7)}},
+    jungle:{name:'Jungle',bpm:[160,175],sc:['minor','dorian'],beat:{x:.8,y:1,chaos:.4,swing:.05},kit:'Boom bap',energy:.85,slow:1,look:'cassette',
+      prefer:['seq.*','gran.on','space.echo.on','space.tex.on','poly.on'],avoid:['dist.on'],
+      style:{'gp.mut.on':true,'gp.mut.what':'rhythm','gp.mut.every':'2','gp.bass.on':true,'gp.bass.dens':rr(.25,.45),'gp.bass.slide':rr(.4,.7),'gp.bass.oct':rr(0,.2),'pl.rt.on':true,'pl.echo.on':true,'pl.echo.drums':true,'space.echo.fb':rr(.4,.65),'poly.eng':'shape','poly.att':rr(.5,1.2),'poly.rel':rr(1.5,3)}},
+    freejazz:{name:'Free jazz',bpm:[90,180],sc:['chromatic','dorian','whole tone'],beat:{x:.55,y:.9,chaos:.85,swing:.35},kit:'Jazz',energy:.8,slow:1,look:'vinyl',
+      prefer:['poly.on','phys.on','gp.ns.on','wcv.on','space.tex.on'],avoid:['dist.on'],
+      style:{'gp.ns.on':true,'gp.ns.walk':rr(.1,.5),'gp.ns.chord':false,'gp.ns.range':rr(8,14,0),'gp.ns.target':one('poly','phys'),'gp.ns.da':rr(.4,.9),'gp.ns.db':rr(.3,.7),'gp.ns.dc':rr(.2,.6),
+        'poly.eng':'fm','poly.alg':one('2','3'),'poly.index':rr(.3,.6),'phys.model':one('blow','bow','pluck'),'pl.rt.on':true,'pl.rt.pitch':rr(.3,.6),'gp.bass.on':true,'gp.bass.dens':rr(.5,.9),'gp.bass.slide':rr(.2,.5),'gp.mut.on':true,'gp.mut.amt':rr(.4,.8),'gp.mut.every':'1'}},
+    kraut:{name:'Krautrock',bpm:[118,140],sc:['dorian','mixolydian','minor'],beat:{x:.5,y:0,chaos:0},kit:'Funk & soul',energy:.6,slow:2,look:'tape',
+      prefer:['seq.*','gp.bass.on','move.on','space.echo.on','poly.on','wcv.on'],avoid:['space.tex.on'],
+      style:{'gp.bass.on':true,'gp.bass.dens':rr(.8,1),'gp.bass.oct':rr(0,.2),'gp.bass.slide':0,'gp.bass.evolve':'0','gp.mut.on':false,'move.mode':one('phaser','flanger'),'move.rate':rr(.05,.3),'space.echo.fb':rr(.5,.75),'poly.eng':'shape','poly.table':rr(.4,.7),'pl.arp.on':true,'pl.arp.pat':one('up','pedal'),'pl.arp.rate':'0.25'}},
+    artrock:{name:'Art rock',bpm:[80,130],sc:['lydian','dorian','mixolydian','harmonic minor'],beat:{x:.55,y:.35,chaos:.15},kit:'Arena rock',energy:.6,slow:1,look:'film',
+      prefer:['poly.on','dist.on','space.echo.on','phys.on','move.on','pv.on'],avoid:[],
+      style:{'poly.eng':one('shape','fm'),'dist.lo':'tube','dist.mid':one('tube','fold'),'dist.dlo':rr(.2,.5),'dist.dmid':rr(.2,.6),'pl.arp.on':true,'pl.arp.chord':one('sus4','seventh','quartal'),'pl.arp.pat':one('converge','updown','pedal'),'pl.arp.target':'poly','pv.h1':one(2,4),'gp.mut.on':true,'gp.mut.what':'notes','gp.mut.every':'4'}},
+    broken:{name:'Broken beat',bpm:[118,132],sc:['dorian','minor','mixolydian'],beat:{x:.6,y:.85,chaos:.25,swing:.3},kit:'Boom bap',energy:.6,slow:1,look:'vinyl',
+      prefer:['seq.*','poly.on','gp.bass.on','space.echo.on','move.on'],avoid:['dist.on'],
+      style:{'pl.arp.on':true,'pl.arp.chord':one('ninth','seventh'),'pl.arp.pat':'chord','pl.arp.rate':one('0.75','0.5'),'pl.arp.target':'poly','poly.eng':'fm','poly.alg':'3','poly.r2':1,'gp.bass.on':true,'gp.bass.dens':rr(.4,.7),'gp.bass.slide':rr(.1,.4),'pl.rt.on':true,'pl.rt.vel':rr(.3,.6)}},
+    psych:{name:'Psychedelic',bpm:[85,120],sc:['mixolydian','dorian','phrygian'],beat:{x:.5,y:.25,chaos:.1,swing:.1},kit:'Funk & soul',energy:.55,slow:2,look:'dream',
+      prefer:['move.on','space.echo.on','poly.on','gran.on','space.tex.on','dist.on'],avoid:[],
+      style:{'move.mode':one('phaser','rotary','flanger'),'move.rate':rr(.1,.8),'move.depth':rr(.6,.95),'space.echo.fb':rr(.6,.85),'space.echo.wob':rr(.3,.7),'space.echo.pp':rr(.6,1),'dist.lo':'tube','dist.mid':'fuzz','dist.dmid':rr(.3,.6),
+        'poly.eng':'shape','poly.warp':rr(.2,.7),'pl.arp.on':true,'pl.arp.pat':one('updown','random'),'pl.arp.target':'poly'}},
+    trance:{name:'Trance',bpm:[132,142],sc:['minor','harmonic minor','phrygian'],beat:{x:.62,y:0,chaos:0},kit:'909 house',energy:.8,slow:2,look:'dream',
+      prefer:['seq.*','poly.on','space.tex.on','space.echo.on','move.on'],avoid:['wcv.on','dist.on'],
+      style:{'pl.arp.on':true,'pl.arp.chord':one('triad','sus2','seventh'),'pl.arp.pat':one('up','updown','pedal'),'pl.arp.rate':'0.25','pl.arp.oct':3,'pl.arp.target':'poly','pl.arp.pad':true,
+        'poly.eng':'shape','poly.table':rr(.5,.6),'poly.detune':rr(.6,1),'poly.cut':rr(.55,.8),'poly.att':rr(.002,.01,3),'poly.rel':rr(.2,.5),'gp.bass.on':true,'gp.bass.dens':rr(.5,.7),'gp.bass.slide':0,'space.echo.sync':'0.75','space.tex.decay':rr(.6,.85)}},
+    drone:{name:'Drone',bpm:[40,60],sc:['pentatonic minor','phrygian','minor'],beat:null,energy:.1,slow:4,look:'tape',
+      prefer:['wcv.on','gran.on','spec.on','space.tex.on','poly.on','phys.on'],avoid:['seq.*'],
+      style:{'wcv.drone':true,'wcv.fold':rr(.2,.6),'gran.freeze':false,'gran.size':rr(.7,1),'gran.dens':rr(.6,1),'spec.blur':rr(.85,.99),'phys.model':one('bow','blow'),'poly.eng':one('shape','choir'),'poly.att':rr(2,2),'poly.sus':1,'poly.rel':rr(3,4),
+        'space.tex.morph':0,'space.tex.decay':rr(.85,.97),'space.tex.mix':rr(.4,.6),'pl.bm.on':false,'pl.arp.on':false,'move.mode':one('phaser','chorus'),'move.rate':rr(.02,.1)}},
+    modern:{name:'Modern composition',bpm:[48,96],sc:['chromatic','whole tone','harmonic minor','lydian'],beat:null,energy:.45,slow:1,look:'film',
+      prefer:['phys.on','poly.on','gp.ns.on','spec.on','gran.on','space.tex.on'],avoid:['seq.*','dist.on'],
+      style:{'gp.ns.on':true,'gp.ns.walk':rr(0,.35),'gp.ns.chord':false,'gp.ns.range':rr(9,14,0),'gp.ns.target':one('phys','poly'),'gp.ns.da':rr(.2,.6),'gp.ns.db':rr(.1,.4),'gp.ns.dc':rr(0,.3),
+        'phys.model':one('bow','pluck','strike'),'phys.mat':one('wood','metal','plate'),'phys.stretch':rr(0,.4),'poly.eng':one('choir','fm'),'space.tex.morph':rr(0,.15),'space.tex.mix':rr(.2,.4),'pl.bm.on':false}},
+  };
+  const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).map(([k,m])=>({[k]:m.name})));
+  S.define('fe.mood','none',{label:'Mood',options:OPTS});
+  const get=k=>M[k]||null;
+  function apply(k, full, bpm){ const m=M[k]; if (!m) return;
+    if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=pick(m.sc); S.set('synth.p',p,'fe');
+      if (m.kit&&EM.kit&&EM.kit.load) EM.kit.load(m.kit);
+      if (m.beat){ const b=m.beat; set('pl.bm.x',b.x); set('pl.bm.y',b.y); set('pl.bm.chaos',b.chaos||0); set('pl.bm.swing',b.swing||0); set('pl.bm.on',true); }
+      if (m.look){ set('char.look',m.look); set('char.amt',+r(.4,.75).toFixed(2)); set('char.on',true); } }
+    for (const [p,v] of Object.entries(m.style)) set(p,v);
+    for (const a of m.avoid) if (!a.endsWith('*')) set(a,false); }
+  /* order the compose device list: the mood's favourites first, its avoided ones out */
+  function devs(k, list){ const m=M[k]; if (!m) return list; const hit=(key,pat)=>pat.endsWith('*')?key.startsWith(pat.slice(0,-1)):key===pat;
+    const kept=list.filter(([key])=>!m.avoid.some(a=>hit(key,a))); const rank=key=>{ const i=m.prefer.findIndex(pt=>hit(key,pt)); return i<0?99:i+Math.random()*1.5; };
+    return kept.map(x=>[rank(x[0]),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]); }
+  const resolve=k=>k==='random'?pick(Object.keys(M)):k;
+  return { M, OPTS, get, apply, devs, resolve, list:()=>Object.entries(M).map(([k,m])=>[k,m.name]) };
 })();
 
 /* ---- ui/controls.js ---- */
@@ -9595,7 +9710,7 @@ EM.uiFe = (function(){
   let sel=0, pads=null, ed=null, root=null, playB=null;
   const LENS=F.LENS;
   function opt(list, cur){ return list.map(([v,t])=>h('option',{value:v,selected:v===cur?'':null},t)); }
-  function targets(t){ return t==='patch'?(EM.patches?EM.patches.list().map(([id,sec,n])=>[id,n+' ('+((document.querySelector(`[data-sec="${sec}"] h2`)||{}).textContent||sec)+')']):[]):t==='scene'?F.scenes():t==='press'?F.buttons():t==='set'?F.sliders():F.devices(); }
+  function targets(t){ return t==='patch'?(EM.patches?EM.patches.list().map(([id,sec,n])=>[id,n+' ('+((document.querySelector(`[data-sec="${sec}"] h2`)||{}).textContent||sec)+')']):[]):t==='scene'?F.scenes():t==='press'?F.buttons():t==='set'?F.sliders():t==='mood'?F.moodList():F.devices(); }
   function renderPads(){ const N=Math.max(1,S.get('fe.n')|0), st=S.get('fe.steps');
     pads.replaceChildren(...Array.from({length:N},(_,i)=>{ const s=st[i]||F.blank();
       const b=h('button',{type:'button',class:'fepad'+(i===sel?' sel':'')+(i===F.idx?' now':''),'data-step':i,title:'Step '+(i+1)},
@@ -9634,11 +9749,11 @@ EM.uiFe = (function(){
     pads=h('div',{class:'fepads',role:'group','aria-label':'Steps'}); ed=h('div',{class:'feed'});
     playB=button('▶ Play',()=>F.playing?F.stop():F.play(),{class:'primary',learn:'fe-play',title:'Play the piece from step 1'});
     root=section('Chaos Conductor',{color:'red',key:'fe',sub:'Plays the whole rig like a player: each step lasts some bars and fires moves: recall a scene, switch devices on or off, press any 🎲 or performance button, move any slider (jump or glide). Compose writes a whole piece; Improvise adds moves of its own. Renders play it exactly.'},
-      row(playB, button('🎲 Compose',()=>{ const r=F.compose(); sel=0; renderPads(); renderEd(); toast('Composed a '+r.n+'-step piece, about '+Math.floor(r.sec/60)+':'+String(r.sec%60).padStart(2,'0')+' at this tempo: intro, build, peak, break, finale, outro'); },{learn:'fe-compose',title:'Write a whole piece from the devices the rig has'}),
+      row(playB, button('🎲 Compose',()=>{ const r=F.compose(); sel=0; renderPads(); renderEd(); toast('Composed a '+(r.mood?r.mood+' ':'')+r.n+'-step piece, about '+Math.floor(r.sec/60)+':'+String(r.sec%60).padStart(2,'0')+' at this tempo: intro, build, peak, break, finale, outro'); },{learn:'fe-compose',title:'Write a whole piece from the devices the rig has'}),
         button('🎲 Variation',()=>{ F.vary(); renderPads(); renderEd(); },{learn:'fe-vary',title:'Change about a quarter of the moves'}),
         button('🎲 Random steps',()=>{ const N=S.get('fe.n')|0; for (let i=0;i<N;i++) F.randomStep(i); renderPads(); renderEd(); },{learn:'fe-step',title:'Random moves on every step'}),
         button('Clear',()=>{ S.set('fe.steps',Array.from({length:8},F.blank)); S.set('fe.n',8); sel=0; renderPads(); renderEd(); })),
-      grid(select('fe.dur'), slider('fe.n'), select('fe.mode'), select('fe.end'), slider('fe.improv'), h('div',{class:'ctl'},toggle('fe.withLoop'))),
+      grid(select('fe.mood'), select('fe.dur'), slider('fe.n'), select('fe.mode'), select('fe.end'), slider('fe.improv'), h('div',{class:'ctl'},toggle('fe.withLoop'))),
       h('div',{class:'feskips','data-unit':'fe-skip'}, h('span',{class:'lab'},'Leave alone'), ...Object.entries(F.GROUPS).map(([g,t])=>{
         const b=h('button',{type:'button',class:'tog','aria-pressed':'false','data-skip':g,title:'The piece never touches '+t+' while this is lit'},t);
         const sync=()=>b.setAttribute('aria-pressed',(S.get('fe.skip')||[]).includes(g)?'true':'false'); sync(); S.on('fe.skip',sync);
@@ -10178,7 +10293,7 @@ EM.tour = (function(){
       {el:'[data-learn="random-combi"]',t:'Randomize and save',b:`<p>🎲 gives every knob a few controls from all over the rig and every button a device switch. Save a setup as a <em>combi</em> and load it back from the menu. Knobs can be MIDI-learned, moved by Chaos Conductor, or follow a modulator with <em>Assign mod</em>. A control a knob drives leaves any other mod link it had.</p>`}]},
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
-      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
+      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, drone, free jazz and more. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
       {el:'.fepads',t:'Steps',b:`<p>The lit pad is playing, with a bar showing how far through it is. ${tap} a pad to edit it below.</p>`},
