@@ -1147,7 +1147,7 @@ EM.gl = (function(){
       if (v && v.arr) gl.bindTexture(gl.TEXTURE_2D_ARRAY,v.arr); else gl.bindTexture(gl.TEXTURE_2D,v); gl.uniform1i(l,unit); unit++; }
     for (const k in U){ const l=P.u[k]; if (l==null) continue; const v=U[k];
       if (typeof v==='number') gl.uniform1f(l,v); else if (typeof v==='boolean') gl.uniform1f(l,v?1:0);
-      else if (v && v.i!==undefined) gl.uniform1i(l,v.i); else if (v && v.m3) gl.uniformMatrix3fv(l,false,v.m3);
+      else if (v && v.i!==undefined) gl.uniform1i(l,v.i); else if (v && v.m3) gl.uniformMatrix3fv(l,false,v.m3); else if (v && v.v4) gl.uniform4fv(l,v.v4); else if (v && v.v3) gl.uniform3fv(l,v.v3);
       else if (v.length===2) gl.uniform2f(l,v[0],v[1]); else if (v.length===3) gl.uniform3f(l,v[0],v[1],v[2]); else if (v.length===4) gl.uniform4f(l,v[0],v[1],v[2],v[3]); }
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   }
@@ -2319,6 +2319,27 @@ const OIL_SETS={
   'Kaleido':    {c1:'#ff1f4b', c2:'#1fff9a', c3:'#1f6bff', bg:'#f2e6c8'},
 };
 function oilCols(){ const k=S.oil||{}, d=OIL_SETS.Fillmore; return {c1:k.c1||d.c1, c2:k.c2||d.c2, c3:k.c3||d.c3, bg:k.bg||d.bg, disc:k.disc!==false}; }
+/* Shader versions of the heaviest looks draw on the graphics chip; 'Classic looks' brings back the processor versions. */
+EM.state.define('gen.classic', false, {label:'Classic looks (drawn on the processor, slower)'});
+const genClassic=()=>!!EM.state.get('gen.classic');
+const OIL_FS=`
+uniform vec4 uBlob[48]; uniform vec4 uCnt; uniform vec3 uC0,uC1,uC2,uBg; uniform float uWave,uWa,uDisc,uDiscR2,uBl;
+vec3 oil(vec2 p){ float x=p.x, y=p.y; float sx=x+sin(y*.11+uWave)*uWa+sin((x+y)*.05+uT)*1.5, sy=y+cos(x*.09-uWave*.8)*uWa;
+  vec3 c=uBg; float rim=0., lit=0., cov=0.; int s=0;
+  for (int li=0; li<3; li++){ int n=int(uCnt[li]); float f=0.;
+    for (int j=0;j<20;j++){ if (j>=n) break; vec4 b=uBlob[s+j]; vec2 e=vec2(sx,sy)-b.xy; f+=b.z/(dot(e,e)+1.); }
+    s+=n; if (f<.55) continue;
+    float a=min(1.,(f-.55)*3.2), core=min(1.,(f-1.)*.6); vec3 cc=li==0?uC0:li==1?uC1:uC2; float fl=float(li);
+    float mb=.72+.28*sin(sx*.13+fl*2.+sin(sy*.09-uT*.7+fl)*3.+sin((sx-sy)*.04+uT*.4)*2.), m=a*(cov>0.?.55:.85); cov+=a;
+    c=c*(1.-m)+cc*mb*m; if (core>0.) lit+=core*.45; float e2=1.-min(1.,abs(f-.62)*7.); if (e2>0.) rim=max(rim,e2); }
+  c+=(255.-c)*lit*.5;
+  if (cov>.3){ int n=int(uCnt.w); float f=0.; for (int j=0;j<20;j++){ if (j>=n) break; vec4 b=uBlob[s+j]; vec2 e=vec2(sx,sy)-b.xy; f+=b.z/(dot(e,e)+1.); }
+    if (f>.7){ float e=1.-min(1.,abs(f-.85)*5.); rim=max(rim,e*.9); if (f>.95){ float q=min(1.,(f-.95)*2.)*.6; c+=(uBg+60.-c)*q; } } }
+  float k=1.-rim*.75, v=1.; if (uDisc>.5){ vec2 d=p-uRes*.5; float q=dot(d,d)/uDiscR2; v=q>1.?max(0.,1.-(q-1.)*4.):1.-q*q*.3; v=v*v*(3.-2.*v); }
+  return clamp(c*k*v,0.,255.)/255.; }
+void main(){ vec2 p=vec2(gl_FragCoord.x-.5, uRes.y-gl_FragCoord.y-.5); vec3 c=oil(p);
+  if (uBl>0.){ vec2 q=(p+.5+uRes*.02)/1.04-.5; c=min(vec3(1.),c+oil(q)*uBl); }
+  o=vec4(c,1.); }`;
 function oilGen(){
   let L=null, cv=null, cx=null, img=null, W=0, H=0, t=0, spin=0, wave=0;
   return { draw(g,w,h,c){
@@ -2340,6 +2361,10 @@ function oilGen(){
     const col=[K.c1,K.c2,K.c3].map(hx), bg=hx(K.bg), d=img.data, swell=1+A.bass*.55+A.level*.15, rs=L.map((l,li)=>l.map(b=>{ if (li===3) return b.r*b.r; const r=b.r*swell*(1+.12*Math.sin(t*1.3+b.ph)); return r*r; }));
     const wa=1.2+A.high*2.5, D=Math.min(W,H), discR2=Math.pow(D*.62+(W>H?0:0),2);
     const bubR=rs[3], bub=L[3];
+    if (!genClassic()&&GLX.gl){ const B=new Float32Array(48*4); let s=0; const cnt=[0,0,0,0];
+      L.forEach((layer,li)=>{ layer.forEach((b,j)=>{ if (s>=48||j>=20) return; B[s*4]=b.x; B[s*4+1]=b.y; B[s*4+2]=rs[li][j]; s++; cnt[li]++; }); });
+      const r=GLX.run('oil',OIL_FS,W,H,{uT:t, uBlob:{v4:B}, uCnt:cnt, uC0:col[0], uC1:col[1], uC2:col[2], uBg:bg, uWave:wave, uWa:wa, uDisc:K.disc?1:0, uDiscR2:discR2, uBl:A.level>.05?Math.min(.35,A.level*.4):0});
+      if (r){ g.canvas.__direct=r.__glTarget.tex; return; } }
     for (let y=0;y<H;y++) for (let x=0;x<W;x++){
       // the wobbly glass: warp the lookup a little, like heat through the lens
       const sx=x+Math.sin(y*.11+wave)*wa+Math.sin((x+y)*.05+t)*1.5, sy=y+Math.cos(x*.09-wave*.8)*wa;
@@ -2632,12 +2657,28 @@ function stippleGen(){
   }}; }
 
 /* ---- Spiral blocks: lanes of striped colour blocks streaming into a vortex ---- */
+const SPIRAL_FS=`
+uniform vec2 uWH; uniform vec3 uK[7]; uniform float uNc,uRot,uTw,uFl,uFf,uShuf,uLanes,uLw; uniform vec3 uBgc;
+float nh(float n){ return fract(sin(n*127.1+311.7)*43758.5453); }
+void main(){ vec2 P=vec2(gl_FragCoord.x, uRes.y-gl_FragCoord.y)/uRes*uWH, d=P-uWH*.5; float r=max(length(d),1e-3), R=length(uWH)*.56;
+  float u=log(r), u0=log(R*.015), u1=log(R)+.1, du=.085, da=6.2831853/uLanes, px=uWH.x/uRes.x;
+  float a=atan(d.y,d.x)-uRot+uTw*u; float Lf=floor(a/da+.5); float off=a-Lf*da; float L=mod(Lf,uLanes);
+  vec3 c=uBgc; float lh=nh(L*7.31+.5);
+  if (lh<.1){ if (u>=u0&&u<=u1){ float cv=clamp(uLw*.5-abs(off)*r/px+.5,0.,1.); c=mix(c,uK[2],cv); } o=vec4(c,1.); return; }
+  float half_=da*(.3+.17*nh(L*3.17)), lshuf=nh(L*1.7+uShuf*.137)<.18?uShuf*31.:0.;
+  float n=floor((u-u0)/du-uFf), id=n-uFl, hh=nh(L*13.1+id*7.7+lshuf);
+  float ua=u0+(n+uFf)*du, ub=ua+du*(.6+.36*nh(L*5.3+id*1.9));
+  if (hh>=.14&&n>=-1.&&ua<u1){ float e=min(min((half_-abs(off))*r,(u-ua)*r),(ub-u)*r)/px; float cv=clamp(e+.5,0.,1.);
+    int ci=int(floor(nh(L*2.9+id*11.3+lshuf*.5)*uNc)); c=mix(c,uK[ci],cv); }
+  o=vec4(c,1.); }`;
 function spiralGen(){
   const st={i:0}; let rot=0, flow=0, tw=1.1, shuf=0;
   return { draw(g,w,h,c){
     const A=c.A, sty=nlStyle('spiral',st,c), cols=sty.cols, cx=w/2, cy=h/2, R=Math.hypot(w,h)*.56;
     rot+=c.dt*(.05+A.level*.3)*(.5+c.speed); flow+=c.dt*(.5+A.mid*2)*(.5+c.speed);
     tw+=((1.05+A.bass*.55)-tw)*Math.min(1,c.dt*3); if (c.beat) shuf++;
+    if (!genClassic()&&GLX.gl){ const K=new Float32Array(21); cols.slice(0,7).forEach((cc,i)=>{ const v=nlRGB(cc); K[i*3]=v[0]; K[i*3+1]=v[1]; K[i*3+2]=v[2]; });
+      nlBlit(g,w,h,'spiral',SPIRAL_FS,{uWH:[w,h], uK:{v3:K}, uNc:Math.min(7,cols.length), uRot:rot, uTw:tw, uFl:Math.floor(flow), uFf:flow-Math.floor(flow), uShuf:shuf, uLanes:NL_COARSE?64:96, uLw:Math.max(1,Math.min(w,h)/500), uBgc:nlRGB(sty.bg)}); return; }
     g.fillStyle=sty.bg; g.fillRect(0,0,w,h);
     const lanes=NL_COARSE?64:96, paths=cols.map(()=>new Path2D()), line=new Path2D(), du=.085, u0=Math.log(R*.015), u1=Math.log(R)+.1, fl=Math.floor(flow), ff=flow-fl;
     const da=6.2832/lanes, pt=(u,a)=>{ const r=Math.exp(u), th=a+rot-tw*u; return [cx+Math.cos(th)*r, cy+Math.sin(th)*r]; };
@@ -2894,7 +2935,7 @@ EM.sources = (function(){
   const S=EM.state, G=EM.gl; const pool = EM.sourcesPool || (EM.sourcesPool=[]);
   S.define('vis.genPool', ['Disorder grid','Moiré orbs','Liquid light'], {label:'Looks in the pool'});
   const isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || matchMedia('(pointer:coarse)').matches;
-  function genSize(){ const [W,H]=EM.pipeline.size, long=EM.offline&&EM.offline.on ? Math.min(1920,Math.max(W,H)) : (isPhone?960:1280), a=W/H;
+  function genSize(){ const [W,H]=EM.pipeline.size, long=EM.offline&&EM.offline.on ? Math.min(1920,Math.max(W,H)) : Math.min(isPhone?960:1280, Math.max(320,W,H)), a=W/H;   // a smaller live picture (phone saver) draws the looks smaller too
     return a>=1 ? [long, Math.round(long/a)] : [Math.round(long*a), long]; }
   function item(type, props){ const m=Object.assign({type, on:true, ready:true, tex:G.tex(G.gl.MIRRORED_REPEAT), w:1, h:1, upAt:-1}, props); pool.push(m); return m; }
   function addGen(name){
@@ -8986,6 +9027,7 @@ EM.uiVisuals = function(root){
   const sources=section('Sources',{color:'blu',key:'sources',sub:'Pictures, videos and generative looks. The music cuts between them.'},
     row(button('+ Images / videos',addMedia), button('Clear',()=>{ while(EM.sources.pool.length) EM.sources.remove(EM.sources.pool[0]); savePool(); renderPool(); })),
     row(genSel, button('Add look',()=>{ EM.sources.addGen(genSel.value); savePool(); renderPool(); }), button('Add all',()=>{ for (const n in EM.GEN.GENS) if (!EM.sources.pool.some(m=>m.name===n)) EM.sources.addGen(n); savePool(); renderPool(); })),
+    row(toggle('gen.classic',{label:'Classic looks',title:'Liquid light and Spiral blocks drawn the old way, on the processor (slower)'})),
     poolEl, lookSettings);
 
   const editing=section('Editing',{key:'editing'}, grid(select('vis.cutMain'), select('vis.cutOvl'), select('vis.order'), select('vis.blend'), slider('vis.fadeLen',{label:'Crossfade length',unit:'s'})));
@@ -10673,7 +10715,7 @@ EM.tour = (function(){
       {el:'[data-unit="spec-pitch"]',t:'Partials',b:`<p><em>Shift</em> moves every partial, <em>Stretch</em> spreads them apart into bells or squeezes them together, <em>Tilt</em> darkens or brightens, <em>Partials kept</em> leaves only the loudest peaks, and the <em>gate</em> removes the quiet ones.</p>`},
       {el:'[data-learn="random-spec"]',t:'Randomize',b:`<p>A new spectral sound, switched on, sometimes with a mod link on Shift or Smear. <em>R</em> on Sound and <em>Shift+R</em> can bring it in too.</p>`}]},
     visuals:{name:'Visuals',sub:'Sources, cuts and effects',steps:[
-      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them.</p>`},
+      {el:'[data-sec="sources"]',t:'Sources',b:`<p>Add your images and videos, or generative looks (Turing patterns, acrylic pour, op-art, voxel relief, liquid light, a <em>Scope XY</em> that draws the mix's left and right channels like an oscilloscope, and more). The music cuts between them. The heaviest looks draw on the graphics chip; <em>Classic looks</em> switches Liquid light and Spiral blocks back to the older, slower way.</p>`},
       {el:'#pool',t:'The pool',b:`<p>Everything that can be shown. ${tap} a thumbnail to switch it on or off.</p>`},
       {el:'[data-sec="editing"]',t:'Editing',b:`<p>How often the main and overlay layers cut, in what order, and how the overlay blends in.</p>`},
       {el:'[data-sec="mapping"]',t:'Effect mappings',b:`<p>Each row links a signal to an effect: a <em>sound</em> feature (bass, loudness, beat, the synth's notes and drums), a <em>picture</em> feature (brightness, colour, motion) or a <em>modulator</em> from the Mod tab. Presets and 🎲 Randomize are at the top. Every section on every tab has its own 🎲 that brings it into the chain with new settings, and a <em>Patches</em> menu that saves that section's settings under a name and loads them back without touching the rest of the rig (Chaos Conductor can load patches too).</p>`},
