@@ -8845,6 +8845,12 @@ EM.bw = (function(){
   }
   registerProcessor('em-bw', EmBw);`;
 
+  /* Photosensitive safety: the beat tones keep their full rate, but the 'Brainwave pulse' signal that can reach the picture
+     (mod links, modulators, Combinator, scenes, randomize, renders all read it from here) never pulses faster than SAFE Hz:
+     above that it runs at a whole division of the beat (10 Hz -> 2 Hz), so it stays in step with what you hear. */
+  const SAFE=2; const picRate=b=>b<=SAFE?b:b/Math.ceil(b/SAFE);
+  let pph=0, warned=false;
+  const uses=()=>{ const L=S.raw('mod.links')||{}; if (Object.values(L).some(l=>l&&l.src==='bwPulse')) return true; for (let i=1;i<=8;i++){ const g=S.raw('mod.g'+i); if (g&&(g.src==='bwPulse'||g.src2==='bwPulse')) return true; } return false; };
   let node=null, strip=null, ready=null, sent='', conn=null, offSave=null, ph=0, jt=0, jkey='';
   function ensure(){ if (ready) return ready; ready=(async()=>{ const A=EM.audio; await A.init(); const ctx=A.ctx;
       const url=URL.createObjectURL(new Blob([SRC],{type:'application/javascript'}));
@@ -8863,7 +8869,8 @@ EM.bw = (function(){
     for (let o=-1;o<=1;o++){ const base=12*Math.floor((m-k.root)/12)+k.root+12*o; for (const s of k.sc){ const t=base+s, d=Math.abs(t-m); if (d<bd){ bd=d; best=t; } } } return 440*Math.pow(2,(best-69)/12); }
   function step(now, dt){ dt=Math.min(.25,dt||0);
     if (G('on')){ const jk=G('jy')+'|'+G('from')+'|'+G('to'); if (jk!==jkey){ jkey=jk; jt=0; } jt+=dt; const jb=journey(); if (jb!=null&&Math.abs(jb-G('beat'))>.04) S.set('bw.beat',jb,'bw'); }
-    const b=+G('beat'); ph=(ph+b*dt)%1; const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (A) A.bwPulse=G('on')?.5+.5*Math.cos(2*Math.PI*ph):0;
+    const b=+G('beat'); ph=(ph+b*dt)%1; pph=(pph+picRate(b)*dt)%1; const A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A); if (A) A.bwPulse=G('on')?.5+.5*Math.cos(2*Math.PI*pph):0;
+    if (!warned&&G('on')&&!(EM.offline&&EM.offline.on)&&uses()){ warned=true; if (EM.ui&&EM.ui.toast) EM.ui.toast('Photosensitivity: the Brainwave pulse is moving the picture. It is slowed to '+SAFE+' pulses a second or less, but if you or your audience have photosensitive epilepsy, keep it unlinked.',9000); }
     if (!node){ if (G('on')&&EM.audio.ctx) ensure(); return; } wire();
     const p={on:G('on')?1:0, carrier:carrier()}; for (const q of ['mode','beat','tone','noise','int','spin','level']) p[q]=G(q); p.int=G('src')==='none'?0:p.int;
     const js=JSON.stringify(p); if (js!==sent){ sent=js; EM.audio.send(node,{p}); } }
@@ -8881,7 +8888,7 @@ EM.bw = (function(){
     if (Math.random()<.5){ S.set('bw.jy',pick(['relax','med','sleep','wake','focus'])); S.set('bw.mins',pick([5,10,20,30])); S.set('bw.jend',pick(['hold','back','loop'])); } else { S.set('bw.jy','none'); band(pick(Object.keys(BANDS))); }
     S.set('bw.carrier',Math.round(R(90,420))); S.set('bw.tone',R(.2,.5)); S.set('bw.noise',Math.random()<.5?R(.05,.35):0); S.set('bw.spin',R(0,.7));
     const srcs=Object.keys(STRIP).filter(k=>k!=='mic'&&has(k)); S.set('bw.src',srcs.length&&Math.random()<.6?pick(srcs):'none'); S.set('bw.int',R(.25,.8)); S.set('bw.on',true); }
-  return { ensure, randomize, band, state, STATES, BANDS, journey, get phase(){ return ph; } };
+  return { ensure, randomize, band, state, STATES, BANDS, journey, get phase(){ return ph; }, get pphase(){ return pph; }, SAFE, picRate };
 })();
 
 /* ---- ui/visuals.js ---- */
@@ -9506,14 +9513,14 @@ EM.uiBw = (function(){
   const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, P=k=>'bw.'+k;
   let rd=null, dot=null;
   const bandOf=b=>b<4?'delta':b<8?'theta':b<13?'alpha':b<30?'beta':'gamma';
-  function draw(){ if (!rd||!rd.isConnected) return; const on=S.get(P('on')), b=+S.get(P('beat')), t=on?b.toFixed(1)+' Hz · '+EM.bw.BANDS[bandOf(b)][0]:'Off'; if (rd.textContent!==t) rd.textContent=t;
+  function draw(){ if (!rd||!rd.isConnected) return; const on=S.get(P('on')), b=+S.get(P('beat')), pr=EM.bw.picRate(b), t=on?b.toFixed(1)+' Hz · '+EM.bw.BANDS[bandOf(b)][0]+(pr<b?' · picture pulse '+pr.toFixed(1)+' Hz (slowed for safety)':''):'Off'; if (rd.textContent!==t) rd.textContent=t;
     if (sdesc){ const s=EM.bw.STATES[S.get(P('state'))], d=s?s.d+' '+s.mins+' min.':'Pick a state and the synchronizer travels there for you.'; if (sdesc.textContent!==d) sdesc.textContent=d; }
-    if (dot) dot.style.opacity=on?(.25+.75*(.5+.5*Math.cos(2*Math.PI*EM.bw.phase))).toFixed(2):'.15'; }
+    if (dot) dot.style.opacity=on?(.25+.75*(.5+.5*Math.cos(2*Math.PI*EM.bw.pphase))).toFixed(2):'.15'; }
   let sdesc=null;
   function build(after){ sdesc=h('p',{class:'bwdesc'},'');
     dot=h('span',{class:'bwdot'}); rd=h('span',{},'Off');
     const bands=h('div',{class:'row bwbands'}, ...Object.keys(EM.bw.BANDS).map(k=>button(k[0].toUpperCase()+k.slice(1)+' '+EM.bw.BANDS[k][1],()=>{ EM.bw.band(k); S.set(P('on'),true); },{learn:'bw-'+k,title:EM.bw.BANDS[k][0]})));
-    const root=section('Brainwave synchronizer',{color:'blu',key:'bw',sub:'After Cool Edit Pro\'s Brainwave Synchronizer. Beat tones a few Hz apart in each ear, and any sound swung between your ears at the same rate, to nudge you toward sleep, calm or focus. Binaural beats need headphones. Keep the level gentle.'},
+    const root=section('Brainwave synchronizer',{color:'blu',key:'bw',sub:'After Cool Edit Pro\'s Brainwave Synchronizer. Beat tones a few Hz apart in each ear, and any sound swung between your ears at the same rate, to nudge you toward sleep, calm or focus. Binaural beats need headphones. Keep the level gentle. Photosensitivity: when the Brainwave pulse moves the picture it is slowed to 2 pulses a second or less; if you or your audience have photosensitive epilepsy, leave it unlinked.'},
       row(toggle(P('on'),{label:'On'}), select(P('mode')), button('🎲 Randomize',()=>EM.bw.randomize(),{learn:'random-bw',title:'A new beat rate or journey, tones and source, switched on'})),
       h('div',{class:'pvread'}, dot, rd), bands,
       h('div',{class:'spunit','data-unit':'bw-states'}, h('h3',{},'States of consciousness'), row(select(P('state'))), sdesc,
@@ -10513,7 +10520,7 @@ EM.tour = (function(){
       {el:'.bwbands',t:'Bands',b:`<p>One tap sets a beat rate: Delta 2 Hz for deep sleep, Theta 6 for dreaming and meditation, Alpha 10 for calm, Beta 18 for focus, Gamma 40.</p>`},
       {el:'[data-unit="bw-tone"]',t:'Beat tones',b:`<p><em>Carrier pitch</em> is the tone the beat rides on (<em>In key</em> pulls it to the rig's key). Add a pink noise bed, and <em>Spin</em> to circle the tones around your head.</p>`},
       {el:'[data-unit="bw-sync"]',t:'Synchronize a sound',b:`<p>Like the original Cool Edit effect: pick a sound from the console and <em>Intensity</em> swings it between your ears at the beat rate. Mute that sound's own strip if you only want the synchronized one.</p>`},
-      {el:'[data-unit="bw-jy"]',t:'Journey',b:`<p>Moves the beat rate over time, e.g. alpha down to theta over 20 minutes, then stays, travels back or starts again. <em>Brainwave pulse</em> is also a mod source, so the picture can breathe with it.</p>`},
+      {el:'[data-unit="bw-jy"]',t:'Journey',b:`<p>Moves the beat rate over time, e.g. alpha down to theta over 20 minutes, then stays, travels back or starts again. <em>Brainwave pulse</em> is also a mod source, so the picture can breathe with it. For photosensitive safety the picture's pulse never goes faster than 2 a second (a 10 Hz beat moves the picture at 2 Hz, in step); the sound keeps its full rate. If you or your audience have photosensitive epilepsy, leave it unlinked.</p>`},
       {el:'[data-learn="random-bw"]',t:'Randomize',b:`<p>A new band or journey, tones and source, switched on.</p>`}]},
     fx:{name:'Drive & movement',sub:'Three-band drive matrix, then chorus, phaser, flanger, rotary and more',steps:[
       {el:'[data-sec="fx"]',t:'Drive & movement',b:`<p>Two units on the whole mix, after Space & echoes. <em>Order</em> swaps which comes first.</p>`},
