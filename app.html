@@ -3589,10 +3589,10 @@ EM.sources = (function(){
     const el=document.createElement('canvas'); el.width=w; el.height=h;
     return item('gen',{name, el, g:el.getContext('2d'), gen:def.make(), w, h, lastT:performance.now()});
   }
-  function addImage(file){ return new Promise((res,rej)=>{ const img=new Image(); img.onload=()=>{ const m=item('image',{name:file.name, el:img, w:img.naturalWidth, h:img.naturalHeight}); G.upload(m.tex,img); res(m); }; img.onerror=rej; img.src=URL.createObjectURL(file); }); }
+  function addImage(file){ return new Promise((res,rej)=>{ const img=new Image(); img.onload=()=>{ const m=item('image',{name:file.name, file, el:img, w:img.naturalWidth, h:img.naturalHeight}); G.upload(m.tex,img); res(m); }; img.onerror=rej; img.src=URL.createObjectURL(file); }); }
   function addVideo(file){ return new Promise((res)=>{ const v=document.createElement('video'); v.muted=true; v.loop=true; v.playsInline=true; v.setAttribute('playsinline','');
     v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:0;top:0'; document.body.appendChild(v); // iOS loads frames only when attached and played
-    v.onloadeddata=()=>{ const m=item('video',{name:file.name, el:v, w:v.videoWidth, h:v.videoHeight}); v.play().catch(()=>{}); res(m); }; v.src=URL.createObjectURL(file); }); }
+    v.onloadeddata=()=>{ const m=item('video',{name:file.name, file, el:v, w:v.videoWidth, h:v.videoHeight}); v.play().catch(()=>{}); res(m); }; v.src=URL.createObjectURL(file); }); }
   function remove(m){ const i=pool.indexOf(m); if (i>=0) pool.splice(i,1); if (m.el && m.el.src && m.el.src.startsWith('blob:')) URL.revokeObjectURL(m.el.src); if (m.el && m.el.remove) m.el.remove(); G.gl.deleteTexture(m.tex); }
   /* texture(m, now, ctx) -> {tex, asp}; ctx = {A, dt, beat, onset, beatMs, speed} shared by every look this frame */
   function texture(m, now, c){
@@ -3607,7 +3607,14 @@ EM.sources = (function(){
     return {tex:m.tex, asp:m.w/m.h};
   }
   function resize(){ const [w,h]=genSize(); for (const m of pool) if (m.type==='gen' && !m.vs && (m.el.width!==w||m.el.height!==h)){ m.el.width=w; m.el.height=h; m.w=w; m.h=h; m.gen=EM.GEN.GENS[m.name].make(); } }
-  return { pool, addGen, addImage, addVideo, item, remove, texture, resize, genSize, names:()=>Object.keys(EM.GEN.GENS) };
+  /* make the looks in the pool match a list (scene recall): keeps looks already running, drops the rest, adds missing ones, in list order */
+  function syncGens(names){ if (!Array.isArray(names)) return; const want=names.filter(n=>EM.GEN.GENS[n]);
+    for (const m of pool.filter(m=>m.type==='gen'&&!m.vs&&!want.includes(m.name))) remove(m);
+    const have=new Map(pool.filter(m=>m.type==='gen'&&!m.vs).map(m=>[m.name,m]));
+    for (const n of want) if (!have.has(n)){ const m=addGen(n); if (m) have.set(n,m); }
+    const gens=want.map(n=>have.get(n)).filter(Boolean); let k=0; for (let i=0;i<pool.length;i++) if (pool[i].type==='gen'&&!pool[i].vs) pool[i]=gens[k++];
+    if (EM.uiVisuals&&EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+  return { pool, addGen, addImage, addVideo, item, remove, texture, resize, genSize, syncGens, names:()=>Object.keys(EM.GEN.GENS) };
 })();
 
 /* ---- video/editor.js ---- */
@@ -3803,7 +3810,18 @@ void main(){
     if (Math.random()<.25) L['vis.fs#slot']={src:pick(['m1','m2','m3','m4','rand']),amt:R(.3,.9),min:0,max:1,step:.01};
     S.set('mod.links',L);
   }
-  return { apply, grab, go, back, select, randomize, clearAll, slots, cur, ev, TYPES, LENS, AUTO, N, get anim(){ return anim; } };
+  /* Save everything: the stills go with the scene (read back from the graphics chip as JPEGs) */
+  async function exportStills(){ const gl=G.gl, out=[];
+    for (let i=0;i<N;i++){ const sl=slots[i]; if (!sl.full||!sl.T) continue; const {w,h}=sl.T, px=new Uint8ClampedArray(w*h*4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,sl.T.fb); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,px); gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').putImageData(new ImageData(px,w,h),0,0);   // rows stay bottom-up: uploading them back undoes it
+      out.push({i, w, h, blob:await new Promise(r=>c.toBlob(r,'image/jpeg',.92))}); }
+    return out; }
+  async function importStills(list){ for (const sl of slots) sl.full=false;
+    for (const d of list||[]){ const sl=slots[d.i]; if (!sl) continue; try { const bm=await createImageBitmap(d.blob); sl.T=G.fit(sl.T,d.w,d.h); G.upload(sl.T.tex,bm);
+      const cv=sl.thumb||(sl.thumb=document.createElement('canvas')); cv.width=96; cv.height=54; const g=cv.getContext('2d'); g.save(); g.translate(0,54); g.scale(1,-1); g.drawImage(bm,0,0,96,54); g.restore(); bm.close&&bm.close(); sl.full=true; } catch(e){ console.warn('[fstore] still',e); } }
+    ev.dispatchEvent(new Event('thumb')); }
+  return { apply, grab, go, back, select, randomize, clearAll, exportStills, importStills, slots, cur, ev, TYPES, LENS, AUTO, N, get anim(){ return anim; } };
 })();
 
 /* ---- lib/mp4-muxer.js ---- */
@@ -5976,8 +5994,13 @@ EM.scenes = (function(){
   let user=EM.store.get(KEY, []), builtins=[]; let current='';
   const ev=new EventTarget(); const changed=()=>ev.dispatchEvent(new Event('change'));
   const isMix=p=>p.startsWith('mix.');
+  const ALWAYS=new Set(['vis.master','vis.size']);   // "Save everything" also keeps these (plain scenes never did)
   function snapshot(){ return S.snapshot((m,p)=>m.scene!==false && (!isMix(p) || S.get('scenes.withMix'))); }
-  function apply(snap){ const withMix=S.get('scenes.withMix'); const s={}; for (const p in snap) if (!isMix(p)||withMix) s[p]=snap[p]; S.apply(s); }
+  function snapshotAll(){ return S.snapshot((m,p)=>m.scene!==false || ALWAYS.has(p)); }
+  function apply(snap, full){ const withMix=full||S.get('scenes.withMix'); const s={}; for (const p in snap) if (!isMix(p)||withMix) s[p]=snap[p]; S.apply(s);
+    if (!full && Array.isArray(snap['vis.genPool']) && EM.sources) EM.sources.syncGens(snap['vis.genPool']); }   // the looks themselves switch too
+  /* same seed = the same random choices (cuts, stutters, mod randoms) from the moment a saved-everything scene is recalled */
+  function seeded(s){ let a=s>>>0||1; return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
   /* visuals-only presets, as in the live rig */
   function applyVisualPreset(name){ const p=VD.PRESETS[name]; if (!p) return;
     for (const [k] of VD.EFFECTS) S.set('vis.map.'+k,{src:'none',base:VD.defBase(k),amt:0},'scene');
@@ -6005,14 +6028,31 @@ EM.scenes = (function(){
     return o; }
   EM.sceneConverters = { fromVisuals }; // the synth adds fromSound
   function all(){ return [...builtins, ...user]; }
-  function recall(name){ const sc=all().find(s=>s.name===name); if (!sc) return; if (sc.fn) sc.fn(); else apply(sc.s); current=name; changed(); }
-  function save(name){ name=(name||'').trim(); if (!name) return; const s=snapshot(); const i=user.findIndex(u=>u.name===name);
-    if (i>=0) user[i].s=s; else user.push({name,s}); EM.store.set(KEY,user); current=name; changed(); }
-  function del(name){ user=user.filter(u=>u.name!==name); EM.store.set(KEY,user); changed(); }
-  function exportJSON(){ return new Blob([JSON.stringify({app:'electric-mountain',v:2,scenes:user},null,1)],{type:'application/json'}); }
+  function quick(){ return [...user, ...builtins].slice(0,9); }   // the nine buttons and keys 1–9: your scenes first
+  const isBuiltin=n=>builtins.some(b=>b.name===n);
+  function ownName(name){ name=(name||'').trim(); if (!name) return ''; let n=name; while (isBuiltin(n)) n=n+' (mine)'; return n; }   // never hide behind a built-in
+  let recallN=0;
+  async function recall(name){ const sc=user.find(s=>s.name===name)||builtins.find(s=>s.name===name); if (!sc) return; const my=++recallN;
+    if (sc.fn) sc.fn(); else apply(sc.s, !!sc.full); current=name; changed();
+    if (sc.full){ EM.rnd=seeded(sc.seed||1); if (EM.mod&&EM.mod.reset) EM.mod.reset();
+      if (EM.media) try { const notes=await EM.media.loadFor(name); if (my===recallN && notes && notes.length && EM.ui.toast) EM.ui.toast("Some of this scene's media couldn't be found on this device: "+[...new Set(notes)].join(', ')); } catch(e){ console.warn('[scenes] media',e); } }
+    else if (EM.pipeline && !(EM.offline&&EM.offline.on)) EM.rnd=Math.random; }
+  function save(name){ name=ownName(name); if (!name) return; const s=snapshot(); const i=user.findIndex(u=>u.name===name);
+    if (i>=0){ user[i]={name,s}; } else user.push({name,s}); EM.store.set(KEY,user); current=name; changed(); if (EM.media) EM.media.dropFor(name); return name; }
+  /* Save everything: every scene setting + the console + Intensity + picture size + the looks and media loaded right now */
+  async function saveAll(name){ name=ownName(name); if (!name) return null; const s=snapshotAll(), seed=1+Math.floor(Math.random()*1e6); let media=true;
+    if (EM.media) try { await EM.media.saveFor(name); } catch(e){ console.warn('[scenes] media',e); media=false; } else media=false;
+    const i=user.findIndex(u=>u.name===name), e={name,s,full:true,seed,media}; if (i>=0) user[i]=e; else user.push(e);
+    if (!EM.store.set(KEY,user)){ user.splice(user.indexOf(e),1); throw new Error('storage full'); }
+    EM.rnd=seeded(seed); current=name; changed(); return {name, media}; }
+  function del(name){ user=user.filter(u=>u.name!==name); EM.store.set(KEY,user); if (EM.media) EM.media.dropFor(name); changed(); }
+  async function exportJSON(){ const list=[]; for (const u of user){ const o={name:u.name, s:u.s}; if (u.full){ o.full=true; o.seed=u.seed; if (EM.media) try { o.media=await EM.media.exportFor(u.name); } catch(e){} } list.push(o); }
+    return new Blob([JSON.stringify({app:'electric-mountain',v:2,scenes:list},null,1)],{type:'application/json'}); }
   async function importFile(f){ const d=JSON.parse(await f.text()); const list=d.scenes||d; let n=0;
-    for (const s of list){ if (!s||!s.name) continue; const snap = d.v===2 ? s.s : convertOld(s); if (!snap) continue;
-      const i=user.findIndex(u=>u.name===s.name); if (i>=0) user[i].s=snap; else user.push({name:s.name,s:snap}); n++; }
+    for (const s of list){ if (!s||!s.name) continue; const snap = d.v===2 ? s.s : convertOld(s); if (!snap) continue; const name=ownName(s.name);
+      const e=s.full?{name,s:snap,full:true,seed:s.seed||1,media:!!s.media}:{name,s:snap};
+      const i=user.findIndex(u=>u.name===name); if (i>=0) user[i]=e; else user.push(e);
+      if (s.media && EM.media) try { await EM.media.importFor(name, s.media); } catch(err){ console.warn('[scenes] import media',err); } n++; }
     EM.store.set(KEY,user); changed(); return n; }
   function convertOld(s){ // a scene exported by the live rig: visuals {s}, sound {s:{p,maps}}, or linked {vs,as}
     const C=EM.sceneConverters; if (s.vsS||s.asS||s.vs||s.as) return Object.assign({}, C.fromVisuals(s.vsS), C.fromSound?C.fromSound(s.asS):{}, C.fromLinked?C.fromLinked(s):{});
@@ -6025,9 +6065,109 @@ EM.scenes = (function(){
     EM.store.set(KEY,user); EM.store.set('em2-imported',1); return n; }
   /* settings persistence (everything with save !== false), debounced */
   let t=0; function persist(){ clearTimeout(t); t=setTimeout(()=>EM.store.set(SET, S.snapshot(m=>m.save!==false)), 400); }
-  function restore(){ const s=EM.store.get(SET); if (s) for (const p in s){ try { S.apply({[p]:s[p]},'restore'); } catch(e){ console.error('[restore] '+p,e); } } S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
-  return { snapshot, apply, recall, save, del, all, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
+  function fixClashes(){ let moved=0; for (const u of user){ if (!isBuiltin(u.name)) continue; let n=ownName(u.name); while (user.some(x=>x!==u&&x.name===n)) n+=' 2'; if (u.full&&EM.media) EM.media.rename(u.name,n).catch(()=>{}); u.name=n; moved++; }
+    if (moved) EM.store.set(KEY,user); return moved; }
+  function restore(){ fixClashes(); const s=EM.store.get(SET); if (s) for (const p in s){ try { S.apply({[p]:s[p]},'restore'); } catch(e){ console.error('[restore] '+p,e); } } S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
+  return { snapshot, snapshotAll, apply, recall, save, saveAll, del, all, quick, ownName, isFull:n=>!!(user.find(u=>u.name===n)||{}).full, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
     addBuiltin(name, fn, o={}){ builtins.push({name, builtin:true, fn, group:o.group}); }, refresh:()=>changed(), get current(){ return current; }, on:(t,f)=>ev.addEventListener(t,f) };
+})();
+
+/* ---- core/media.js ---- */
+/* Electric Mountain next · core/media.js
+   "Save everything": the loaded media that a scene needs to come back exactly. The track, the pictures and videos in the
+   pool (and which one is showing on main and overlay), the mixer clip, the six sampler slots, the granular reel and the
+   frame store stills. Kept in IndexedDB (localStorage is far too small for media), one bundle per scene; files that several
+   scenes share are stored once. Restoring skips anything already loaded, so switching scenes mid-set never stops a track
+   that is the same in both. */
+EM.media = (function(){
+  const DB='em2-media'; let dbp=null;
+  function db(){ if (dbp) return dbp; dbp=new Promise((res,rej)=>{ if (!window.indexedDB) return rej(new Error('no IndexedDB'));
+      const r=indexedDB.open(DB,1); r.onupgradeneeded=()=>{ const d=r.result; d.createObjectStore('scenes'); d.createObjectStore('files'); };
+      r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error||new Error('IndexedDB blocked')); }); dbp.catch(()=>{ dbp=null; }); return dbp; }
+  async function tx(store, mode, fn){ const d=await db(); return new Promise((res,rej)=>{ const t=d.transaction(store,mode), s=t.objectStore(store); let out; const q=fn(s);
+      if (q) q.onsuccess=()=>{ out=q.result; }; t.oncomplete=()=>res(out); t.onerror=t.onabort=()=>rej(t.error||new Error('storage')); }); }
+  const get=(st,k)=>tx(st,'readonly',s=>s.get(k)), put=(st,k,v)=>tx(st,'readwrite',s=>s.put(v,k)), del=(st,k)=>tx(st,'readwrite',s=>s.delete(k));
+  const keys=st=>tx(st,'readonly',s=>s.getAllKeys());
+  const fkey=f=>[f.name,f.size,f.lastModified||0].join('|');
+  async function keepFile(f){ if (!f) return null; const k=fkey(f); if (!(await get('files',k))) await put('files',k,{blob:f,name:f.name,type:f.type}); return k; }
+  async function file(k){ const r=k&&await get('files',k); return r?new File([r.blob],r.name,{type:r.type||r.blob.type,lastModified:+k.split('|')[2]||0}):null; }
+
+  /* ---- what is loaded right now ---- */
+  async function capture(){
+    const T=EM.track, pool=EM.sources.pool, L=EM.editor&&EM.editor.L||{}, b={v:1};
+    if (T.file) b.track={k:await keepFile(T.file), time:T.time||0};
+    b.pool=[]; const refs=[];
+    for (const m of pool){ let e=null;
+      if (m.type==='gen'&&!m.vs) e={gen:m.name};
+      else if ((m.type==='image'||m.type==='video')&&m.file) e={k:await keepFile(m.file), type:m.type, on:m.on!==false};
+      else if (m.vs){ const n=+(m.name||'').replace(/\D/g,''); if (n) e={smp:n}; }
+      if (e){ b.pool.push(e); refs.push(m); } }
+    const at=x=>{ const i=refs.indexOf(x); return i<0?null:i; }; b.main=at(L.main); b.ovl=at(L.ovl);
+    const clip=EM.output.extra&&EM.output.extra.clip; if (clip&&clip.src&&clip.src.file) b.clip={k:await keepFile(clip.src.file), type:clip.src.type};
+    if (EM.sampler){ b.smp=[]; for (let i=0;i<EM.sampler.N;i++) b.smp.push(await EM.sampler.exportSlot(i)); }
+    if (EM.gran) b.reel=EM.gran.exportReel();
+    if (EM.fstore) b.stills=await EM.fstore.exportStills();
+    return b; }
+  /* ---- bring it back ---- */
+  async function restore(b){ if (!b) return; const T=EM.track, pool=EM.sources.pool, notes=[];
+    try {
+      if (b.track){ const f=T.file&&fkey(T.file)===b.track.k?T.file:await file(b.track.k);
+        if (f && f!==T.file){ const was=T.playing; if (was) T.pause(); await T.load(f); if (b.track.time) T.seek(b.track.time); }
+        else if (!f) notes.push('track'); }
+      // pool: rebuild in the saved order, reusing what is already loaded
+      if (b.pool){ const want=[], used=new Set();
+        for (const e of b.pool){
+          if (e.gen){ let m=pool.find(m=>m.type==='gen'&&!m.vs&&m.name===e.gen&&!used.has(m)); if (!m) m=EM.sources.addGen(e.gen); if (m){ used.add(m); want.push(m); } else want.push(null); }
+          else if (e.k){ let m=pool.find(m=>m.file&&fkey(m.file)===e.k&&!used.has(m));
+            if (!m){ const f=await file(e.k); if (f) try { m=e.type==='video'?await EM.sources.addVideo(f):await EM.sources.addImage(f); } catch(err){} }
+            if (m){ m.on=e.on!==false; used.add(m); want.push(m); } else { want.push(null); notes.push('picture'); } }
+          else want.push({smp:e.smp}); }
+        // sampler slots first, so their pictures exist
+        if (b.smp && EM.sampler) for (let i=0;i<EM.sampler.N;i++) try { await EM.sampler.importSlot(i,b.smp[i]); } catch(err){ console.warn('[media] sampler',err); notes.push('sampler'); }
+        const smpItem=n=>EM.sampler&&EM.sampler.SL[n-1]&&EM.sampler.SL[n-1].item;
+        const list=want.map(m=>m&&m.smp?smpItem(m.smp):m);
+        for (const m of pool.slice()) if (!list.includes(m) && !m.vs && (m.type==='gen'||m.type==='image'||m.type==='video')) EM.sources.remove(m);
+        const keep=pool.filter(m=>!list.includes(m)); pool.length=0; pool.push(...list.filter((m,i,a)=>m&&pool.indexOf(m)<0&&a.indexOf(m)===i), ...keep);
+        S().set('vis.genPool', pool.filter(m=>m.type==='gen'&&!m.vs).map(m=>m.name), 'scene');
+        const L=EM.editor&&EM.editor.L; if (L){ const pick=i=>i==null?null:list[i]||null; const mm=pick(b.main), oo=pick(b.ovl);
+          if (mm&&L.main!==mm){ L.prev=L.main; L.main=mm; if (mm.type==='video') mm.el.play().catch(()=>{}); }
+          if (oo&&L.ovl!==oo){ L.ovl=oo; if (oo.type==='video') oo.el.play().catch(()=>{}); } }
+        if (EM.uiVisuals&&EM.uiVisuals.renderPool) EM.uiVisuals.renderPool(); }
+      if (b.clip){ const cur=EM.output.extra.clip; if (!(cur&&cur.src&&cur.src.file&&fkey(cur.src.file)===b.clip.k)){ const f=await file(b.clip.k);
+        if (f){ const m=b.clip.type==='image'?await EM.sources.addImage(f):await EM.sources.addVideo(f); pool.splice(pool.indexOf(m),1);
+          EM.output.extra.clip={src:m, get tex(){ return EM.sources.texture(m,performance.now(),{}).tex; }, asp:m.w/m.h, flip:true}; } } }
+      if (EM.gran && 'reel' in b) await EM.gran.importReel(b.reel);
+      if (EM.fstore && b.stills) await EM.fstore.importStills(b.stills);
+    } catch(e){ console.error('[media] restore',e); notes.push('media'); }
+    return notes; }
+  const S=()=>EM.state;
+
+  /* ---- per scene ---- */
+  let q=Promise.resolve(); const queue=fn=>{ const r=q.then(fn,fn); q=r.catch(()=>{}); return r; };   // writes and clean-ups never overlap
+  const saveFor=name=>queue(async()=>{ const b=await capture(); await put('scenes',name,b); if (navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{}); return b; });
+  const loadFor=name=>queue(()=>get('scenes',name)).then(b=>b?restore(b):null);
+  const dropFor=name=>queue(async()=>{ try { await del('scenes',name); await gc(); } catch(e){} });
+  const rename=(a,b)=>queue(async()=>{ const x=await get('scenes',a); if (x){ await put('scenes',b,x); await del('scenes',a); } });
+  async function gc(){ const used=new Set(); for (const k of await keys('scenes')){ const b=await get('scenes',k); if (!b) continue; if (b.track) used.add(b.track.k); if (b.clip) used.add(b.clip.k); for (const e of b.pool||[]) if (e.k) used.add(e.k); }
+    for (const k of await keys('files')) if (!used.has(k)) await del('files',k); }
+
+  /* ---- export / import: media travel inside the scene file as base64 ---- */
+  const b64=u8=>{ let s=''; for (let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); };
+  const unb64=s=>{ const t=atob(s), u=new Uint8Array(t.length); for (let i=0;i<t.length;i++) u[i]=t.charCodeAt(i); return u; };
+  async function pack(v){ if (v instanceof Blob) return {$blob:v.type||'', name:v.name, d:b64(new Uint8Array(await v.arrayBuffer()))};
+    if (v instanceof Float32Array) return {$f32:b64(new Uint8Array(v.buffer,v.byteOffset,v.byteLength))};
+    if (Array.isArray(v)){ const o=[]; for (const x of v) o.push(await pack(x)); return o; }
+    if (v && typeof v==='object'){ const o={}; for (const k in v) o[k]=await pack(v[k]); return o; } return v; }
+  function unpack(v){ if (Array.isArray(v)) return v.map(unpack);
+    if (v && typeof v==='object'){ if ('$blob' in v){ const u=unb64(v.d); return v.name?new File([u],v.name,{type:v.$blob}):new Blob([u],{type:v.$blob}); }
+      if ('$f32' in v){ const u=unb64(v.$f32); return new Float32Array(u.buffer,0,u.byteLength>>2); } const o={}; for (const k in v) o[k]=unpack(v[k]); return o; } return v; }
+  async function exportFor(name){ const b=await get('scenes',name); if (!b) return null; const o=structuredClone(b), files={};
+    for (const k of [o.track&&o.track.k, o.clip&&o.clip.k, ...(o.pool||[]).map(e=>e.k)]) if (k&&!files[k]){ const r=await get('files',k); if (r) files[k]=r; }
+    o.files=files; return pack(o); }
+  const importFor=(name, packed)=>queue(async()=>{ const o=unpack(packed); const files=o.files||{}; delete o.files;
+    for (const k in files) if (!(await get('files',k))) await put('files',k,files[k]); await put('scenes',name,o); });
+  async function has(name){ try { return !!(await get('scenes',name)); } catch(e){ return false; } }
+  return { capture, restore, saveFor, loadFor, dropFor, rename, exportFor, importFor, has, gc };
 })();
 
 /* ---- core/tape-scenes.js ---- */
@@ -7724,7 +7864,7 @@ async function decodeMp4(ctx, ab, maxSec){
     sl.onset=O; sl.hop=hop/sr; sl.silent=pk<.003;
   }
   async function load(i,file){
-    const sl=SL[i]; if (!file) return; if (sl.rec) await recStop(i); stopVoice(sl); say(sl,'Reading '+file.name+'…');
+    const sl=SL[i]; if (!file) return; sl.mid=null; if (sl.rec) await recStop(i); stopVoice(sl); say(sl,'Reading '+file.name+'…');
     await EM.audio.init(); const isVid=/^video\//.test(file.type)||/\.(mp4|mov|m4v|webm|3gp)$/i.test(file.name);
     let sound=null; try { sound=await decodeAny(EM.audio.ctx, await file.arrayBuffer(), AMAX); } catch(e){}
     sl.frames=[]; sl.diffs=[];
@@ -7792,7 +7932,7 @@ async function decodeMp4(ctx, ab, maxSec){
     sl.rec=R; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
   }
   async function recStop(i){
-    const sl=SL[i], R=sl.rec; if (!R) return; clearInterval(R.timer); if (R.rig) rigGrab=null; sl.rec=null; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
+    const sl=SL[i], R=sl.rec; if (!R) return; sl.mid=null; clearInterval(R.timer); if (R.rig) rigGrab=null; sl.rec=null; ev.dispatchEvent(new CustomEvent('rec',{detail:i}));
     const raw=R.tap?await R.tap.stop():null; if (R.stream) R.stream.getTracks().forEach(t=>t.stop()); if (R.v) R.v.srcObject=null;
     if (R.vid && sl.frames.length<4){ say(sl,'Too short: record a little longer.'); sl.frames=[]; return; }
     let sound=null; const sr=EM.audio.ctx.sampleRate;
@@ -7846,7 +7986,7 @@ async function decodeMp4(ctx, ab, maxSec){
     ev.dispatchEvent(new Event('pool'));
   }
   function finish(i){ const c=cfg(i); if (!c.show) put(i,{show:true}); slice(i); place(i,true); }
-  function clear(i){ const sl=SL[i]; if (sl.rec) recStop(i); stopVoice(sl); sl.frames=[]; sl.diffs=[]; sl.buf=sl.rev=sl.onset=null; sl.dur=0; sl.on=[0]; sl.name=''; sl.P.idx=-1;
+  function clear(i){ const sl=SL[i]; sl.mid=null; if (sl.rec) recStop(i); stopVoice(sl); sl.frames=[]; sl.diffs=[]; sl.buf=sl.rev=sl.onset=null; sl.dur=0; sl.on=[0]; sl.name=''; sl.P.idx=-1;
     place(i,false); say(sl,''); }
   /* ---- sound ---- */
   function out(sl){ const A=EM.audio; if (!A.ctx) return null;
@@ -7970,7 +8110,19 @@ async function decodeMp4(ctx, ab, maxSec){
       if (!c.show && sl.rec) recStop(i);
       last=c; }); }
 
-  return { N, SL, DEF, MODES, cfg, put, load, record, rig, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
+  /* Save everything: a slot's clip (frames as JPEGs, sound as samples) so a scene can bring it back exactly */
+  async function exportSlot(i){ const sl=SL[i]; if (sl.rec || (!sl.frames.length && !sl.buf)) return null;
+    if (!sl.mid) sl.mid='s'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    const frames=await Promise.all(sl.frames.map(c=>new Promise(r=>c.toBlob(r,'image/jpeg',.88))));
+    const snd=sl.buf?{sr:sl.buf.sampleRate, ch:Array.from({length:sl.buf.numberOfChannels},(_,c)=>sl.buf.getChannelData(c).slice())}:null;
+    return {mid:sl.mid, name:sl.name, note:sl.note, w:sl.w, h:sl.h, frames, diffs:sl.diffs.slice(), snd, on:sl.on.slice()}; }
+  async function importSlot(i,d){ const sl=SL[i]; if (!d){ if (sl.frames.length||sl.buf) clear(i); return; } if (sl.mid===d.mid) return;
+    if (sl.rec) await recStop(i); stopVoice(sl); await EM.audio.init();
+    const frames=[]; for (const b of d.frames||[]){ const c=document.createElement('canvas'); c.width=d.w; c.height=d.h; try { const bm=await createImageBitmap(b); c.getContext('2d').drawImage(bm,0,0,d.w,d.h); bm.close&&bm.close(); } catch(e){} frames.push(c); }
+    sl.w=d.w; sl.h=d.h; sl.frames=frames; sl.diffs=(d.diffs||[]).slice(); sl.prevL=null; sl.name=d.name||''; 
+    let buf=null; if (d.snd){ buf=new AudioBuffer({length:d.snd.ch[0].length, numberOfChannels:d.snd.ch.length, sampleRate:d.snd.sr}); d.snd.ch.forEach((a,c)=>buf.getChannelData(c).set(a)); }
+    setSound(sl,buf,frames.length?frames.length/FPS:AMAX); slice(i); if (d.on&&d.on.length) sl.on=d.on.slice(); sl.note=d.note||sl.note; sl.mid=d.mid; place(i,false); }
+  return { N, SL, DEF, MODES, cfg, put, load, exportSlot, importSlot, record, rig, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
     on:(t,f)=>ev.addEventListener(t,f), get any(){ return SL.some(s=>s.dur); } };
 })();
 
@@ -8139,7 +8291,13 @@ EM.gran = (function(){
       S.set('mod.links',L); }
     set('on',true);
   }
-  return { ensure, load, fromTrack, starter, setReel, addSplice, clearSplices, clear, range, randomize, vis, live, ev, sizeS, densHz,
+  /* Save everything: the reel goes with the scene */
+  function exportReel(){ if (!reel) return null; if (!reel.mid) reel.mid='r'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    return {mid:reel.mid, L:reel.L.slice(), R:reel.R.slice(), sr:reel.sr, name:reel.name, splices:reel.splices.slice()}; }
+  async function importReel(r){ if (!r){ if (reel) clear(); return; } if (reel&&reel.mid===r.mid) return;
+    reel={L:r.L, R:r.R, sr:r.sr, name:r.name, dur:r.L.length/r.sr, peaks:peaksOf(r.L,r.R), splices:(r.splices||[0]).slice(), mid:r.mid};
+    if (node) sendReel(); else if (S.get('gran.on')) await ensure(); say(reel.name+' · '+reel.dur.toFixed(1)+' s · '+reel.splices.length+' splices'); ev.dispatchEvent(new Event('reel')); }
+  return { ensure, load, exportReel, importReel, fromTrack, starter, setReel, addSplice, clearSplices, clear, range, randomize, vis, live, ev, sizeS, densHz,
     get reel(){ return reel; }, get node(){ return node; }, get strip(){ return strip; }, get msg(){ return vis.msg||''; } };
 })();
 
@@ -9914,7 +10072,7 @@ EM.uiMix = function(root){
   const consoleSec=section('Audio console',{color:'blu',key:'console',sub:'Every sound has a strip. Tap a name for its EQ, Comp (a channel compressor) and automation.'}, strips, detail, h('div',{class:'row'}, toggle('scenes.withMix'), button('🎲 Comp',()=>EM.audio.randomComp(),{learn:'random-comp',title:'Squeezes a few strips with their compressors'})));
 
   /* video mixer */
-  const VSRC=EM.mixer.SOURCES, clipLoad=filePick('video/*,image/*,.mov,.mp4', false, async([f])=>{ const m=f.type.startsWith('image')?await EM.sources.addImage(f):await EM.sources.addVideo(f); EM.sources.pool.splice(EM.sources.pool.indexOf(m),1); EM.output.extra.clip={get tex(){ return EM.sources.texture(m,performance.now(),{}).tex; }, asp:m.w/m.h, flip:true}; toast('Clip loaded: '+f.name); });
+  const VSRC=EM.mixer.SOURCES, clipLoad=filePick('video/*,image/*,.mov,.mp4', false, async([f])=>{ const m=f.type.startsWith('image')?await EM.sources.addImage(f):await EM.sources.addVideo(f); EM.sources.pool.splice(EM.sources.pool.indexOf(m),1); EM.output.extra.clip={src:m, get tex(){ return EM.sources.texture(m,performance.now(),{}).tex; }, asp:m.w/m.h, flip:true}; toast('Clip loaded: '+f.name); });
   const tbar=slider('vx.t',{label:'A ⟷ B'}); tbar.classList.add('tbar');
   const vmix=section('Video mixer',{color:'yel',key:'vmix'}, toggle('vx.on'),
     grid(select('vx.a',{options:VSRC}), select('vx.b',{options:VSRC}), select('vx.tr')), tbar,
@@ -11274,7 +11432,8 @@ EM.tour = (function(){
       {el:'#loadTrack',t:'1 · Music',b:`<p>Load a song (MP3, WAV, M4A…) or use <em>Live input</em> for a microphone, interface or DJ mixer. Everything listens to it.</p>`},
       {el:'#playBtn',t:'2 · Play',b:`<p>Press <em>Play</em>. The picture cuts on the beat and the effects follow the sound. ${phone?'':'Space also starts and stops the loop and the track.'}</p>`},
       {el:'[data-path="listen.beatSrc"]',t:'Where the beats come from',b:`<p><em>Synth clock</em> locks cuts to the synth's tempo while it runs; <em>Detected</em> finds the beat in what is heard; <em>Tap tempo</em> follows your taps.</p>`},
-      {el:'[data-sec="perform"] .scenebtns',t:'3 · Scenes',b:`<p>One scene list for everything: a scene recalls the sound, the visuals and the loop together. Keys <em>1–9</em> pick them; <em>Save</em> keeps your own.</p>`},
+      {el:'[data-sec="perform"] .scenebtns',t:'3 · Scenes',b:`<p>One scene list for everything: a scene recalls the sound, the visuals and the loop together. Your own scenes come first on these buttons and on keys <em>1–9</em>, then the built-in ones.</p>`},
+      {el:'#saveAll',t:'Save everything',b:`<p>Like what's happening? Tap <em>💾 Save everything</em> (or press <em>S</em>). It keeps every setting plus the looks that are showing, the console, Intensity, picture size and your loaded media: track, pictures and videos, sampler clips, the granular reel and frame stills. Recall it and the whole moment comes back, marked <em>●</em>.</p><p>Random moves (cuts, stutters) replay in the same order from the recall, but they still follow the music as it plays, so live they can land differently. For a take that is identical every time, use <em>Record &amp; render</em>. <em>Export</em> packs your scenes and their media into one file you can take to another computer.</p>`},
       {el:'[data-unit="midi-clock"]',t:'MIDI clock',b:`<p><em>Follow MIDI clock</em> takes the tempo, Start and Stop from your DAW or drum machine. <em>Send MIDI clock</em> sends the rig's tempo out. With <em>Program Change → scenes</em>, program 1 recalls your first scene (your own come first, then the built-in ones, such as the new <em>Tape and microsound</em> group).</p>`},
       {el:'[data-learn="cut-main"]',t:'Perform',b:`<p>Cut by hand, tap the tempo, hold <em>Flash</em>. <em>MIDI learn</em> maps any slider or these buttons to a knob or pad on your controller; <em>Assign mod</em> lets a sound, picture or modulator move any slider. <em>Panel lettering</em> (with its 🎲) changes the rig's fonts.</p>`},
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
@@ -11472,7 +11631,7 @@ EM.tour = (function(){
       {el:'[data-sec="console"] .strips',t:'Audio console',b:`<p>Every sound has a strip: track, mic, each synth voice, each sampler slot, and the master with a limiter. Fader, pan, width, mute and solo. <em>Comp</em> squeezes a strip with its own compressor; <em>🎲 Comp</em> squeezes a few at random.</p>`},
       {el:'[data-sec="console"] .strips',t:'EQ and automation',b:`<p>${tap} a strip name for its 4-band EQ and automation: any setting can follow a sound, picture or modulator signal. Faders, pan and width also take <em>Assign mod</em>.</p>`},
       {el:'[data-sec="duck"]',t:'Sidechain',b:`<p>A signal, usually the kick or the beat, pushes the channels you pick down and lets them swell back: the pump of dance music. <em>Picture dip</em> makes the picture breathe with it. Renders duck exactly the same.</p>`},
-      {el:'[data-path="scenes.withMix"]',t:'Mix in scenes',b:`<p>Switch on to save and recall the console with scenes.</p>`}]},
+      {el:'[data-path="scenes.withMix"]',t:'Mix in scenes',b:`<p>Switch on to save and recall the console with plain scenes too. Scenes made with <em>💾 Save everything</em> always bring the console back.</p>`}]},
     mixer:{name:'Video mixer',sub:'A/B buses, T-bar, transitions',steps:[
       {el:'[data-path="vx.on"]',t:'Video mixer',b:`<p>Bus <em>A</em> is on screen, bus <em>B</em> waits. Sources: the visuals, the synth's picture, a camera or a loaded clip.</p>`},
       {el:'.tbar',t:'T-bar',b:`<p>Slide from A to B with the chosen transition: mix, wipes, iris, push, luma key or blend modes.</p>`},
@@ -11596,7 +11755,7 @@ EM.app = (function(){
     const mic=button('Live input',async()=>{ try { t.micLive?t.micOff():await t.micOn(); } catch(e){ toast("The microphone didn't start: "+(e.message||e.name)); } },{id:'micBtn'});
     t.el.addEventListener('play',()=>play.textContent='❚❚ Pause'); t.el.addEventListener('pause',()=>play.textContent='▶ Play');
     t.on('mic',()=>{ mic.classList.toggle('on',t.micLive); mic.textContent=t.micLive?'Input on':'Live input'; if (EM.uiMix.render) EM.uiMix.render(); });
-    t.on('load',()=>{ if (EM.uiMix.render) EM.uiMix.render(); });
+    t.on('load',()=>{ if (t.file) name.textContent=t.file.name; if (EM.uiMix.render) EM.uiMix.render(); });
     const fmt=s=>!isFinite(s)?'0:00':Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
     EM.loop.add('ui-transport',()=>{ if (!seeking && t.duration) seek.value=t.time/t.duration*1000; time.textContent=fmt(t.time)+' / '+fmt(t.duration); },{phase:90,every:10});
     return section('Music',{key:'music',sub:'Load a track (or use live input). The visuals hear it; the console mixes it.'},
@@ -11604,7 +11763,7 @@ EM.app = (function(){
       name, h('div',{class:'seekrow'},seek,time), grid(slider('listen.sens'), select('listen.beatSrc'), select('listen.src'), slider('mix.ch.mic',{key:'fad',label:'Input level',min:0,max:1,step:.01})));
   }
   function live(){
-    const sceneBtns=h('div',{class:'scenebtns'}); const renderScenes=()=>sceneBtns.replaceChildren(...EM.scenes.all().slice(0,9).map((s,i)=>button((i+1)+' '+s.name,()=>EM.scenes.recall(s.name),{class:EM.scenes.current===s.name?'on':'',learn:'scene-'+(i+1)})));
+    const sceneBtns=h('div',{class:'scenebtns'}); const renderScenes=()=>sceneBtns.replaceChildren(...EM.scenes.quick().map((s,i)=>button((i+1)+' '+(s.full?'● ':'')+s.name,()=>EM.scenes.recall(s.name),{class:EM.scenes.current===s.name?'on':'',learn:'scene-'+(i+1)})));
     EM.scenes.on('change',renderScenes); renderScenes();
     const sname=h('input',{type:'text',placeholder:'Scene name','aria-label':'Scene name'});
     const imp=filePick('.json,application/json',false,async([f])=>{ try { toast((await EM.scenes.importFile(f))+' scenes imported'); } catch(e){ toast("That file isn't a scene file."); } });
@@ -11613,9 +11772,12 @@ EM.app = (function(){
     allSel.onchange=()=>{ if (allSel.value) EM.scenes.recall(allSel.value); allSel.value=''; };
     const flash=button('Flash',()=>{},{learn:'flash'}); flash.onpointerdown=()=>S.set('vis.flashHeld',true); for (const e of ['pointerup','pointerleave','pointercancel']) flash.addEventListener(e,()=>S.set('vis.flashHeld',false));
     const tapB=button('Tap',()=>{ const b=EM.clock.tap(); tapB.textContent=b?'Tap · '+b:'Tap'; },{learn:'tap'});
-    return section('Perform',{color:'grn',key:'perform',sub:'Scenes recall sound, visuals and the loop together. Keys 1–9.'},
-      sceneBtns, row(allSel, sname, button('Save',()=>{ EM.scenes.save(sname.value||EM.scenes.current||'My scene'); toast('Scene saved'); }), button('Delete',()=>{ if (EM.scenes.current) EM.scenes.del(EM.scenes.current); })),
-      row(button('Export',()=>EM.save(EM.scenes.exportJSON(),'electric-mountain-scenes.json')), button('Import',imp)),
+    return section('Perform',{color:'grn',key:'perform',sub:'Scenes recall sound, visuals and the loop together. 💾 Save everything (key S) brings the whole moment back. Keys 1–9.'},
+      sceneBtns, row(allSel, sname, button('💾 Save everything',()=>saveAll(sname.value),{class:'primary',id:'saveAll',title:'Sound, visuals, the looks showing, the console, Intensity and your loaded media (S)'}),
+        button('Save settings only',()=>{ const n=EM.scenes.save(sname.value||EM.scenes.current||'My scene'); if (n) toast('Scene saved: '+n+' (no console or media)'); },{title:'Sound, visuals and the loop, as before'}),
+        button('Delete',()=>{ if (EM.scenes.current && !EM.scenes.all().find(s=>s.builtin&&s.name===EM.scenes.current)) EM.scenes.del(EM.scenes.current); })),
+      h('p',{class:'sub'},'● = saved with everything: the looks showing, the console, Intensity, picture size, and your track, pictures, sampler clips, granular reel and frame stills. Your scenes come first on the buttons.'),
+      row(button('Export',async()=>{ toast('Packing your scenes…'); EM.save(await EM.scenes.exportJSON(),'electric-mountain-scenes.json'); }), button('Import',imp)),
       row(tapB, button('Cut main',()=>EM.editor.cut('main'),{learn:'cut-main'}), button('Cut overlay',()=>EM.editor.cut('ovl'),{learn:'cut-ovl'}), flash),
       row(EM.midi.button(), EM.uiMod.button(), EM.midi.info), EM.midi.controls(),
       row(select('ui.saver',{label:'🔋 Phone saver'})),
@@ -11623,6 +11785,11 @@ EM.app = (function(){
       grid(slider('vis.master'), select('vis.size',{options:{'1280x720':'16:9 · 1280×720','1920x1080':'16:9 · 1920×1080','1080x1080':'1:1 · 1080×1080 (feed)','1080x1920':'9:16 · 1080×1920 (Reels/TikTok/Shorts)','1080x1350':'4:5 · 1080×1350 (IG portrait)'}})),
       row(phone?null:button('Open output window',()=>{ if (!EM.output.openPopup()) toast('Allow pop-ups to open the output window'); }), button('Fullscreen',fullscreen), button('Hide panel',()=>S.set('ui.hidden',true))));
   }
+  let saving=false;
+  async function saveAll(typed){ if (saving) return; saving=true; const cur=EM.scenes.current, mine=cur&&!EM.scenes.all().find(s=>s.builtin&&s.name===cur);
+    const name=(typed||'').trim()||(mine?cur:(cur?cur:'My scene'));
+    toast('Saving everything…'); try { const r=await EM.scenes.saveAll(name); if (r) toast(r.media?'Saved everything as '+r.name:'Saved '+r.name+', but this browser would not store the media (private mode?). Settings are saved.',r.media?2500:7000); }
+    catch(e){ toast("Couldn't save: the browser's storage is full."); } finally { saving=false; } }
   function fullscreen(){ const st=document.getElementById('stage'); if (document.fullscreenElement) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(()=>S.set('ui.hidden',true)); else S.set('ui.hidden',true); }
 
   function layout(){
@@ -11644,12 +11811,12 @@ EM.app = (function(){
   function keys(){ addEventListener('keydown',e=>{ if (e.target.closest('input,textarea,select')||e.metaKey||e.ctrlKey) return; const k=e.key.toLowerCase();
     if (k===' '){ e.preventDefault(); if (EM.synth) EM.synth.go(); else EM.track.playing?EM.track.pause():EM.track.play(); }
     else if (k==='c' && EM.AS) EM.AS.useCam();
-    else if (/^[1-9]$/.test(k)){ const s=EM.scenes.all()[+k-1]; if (s) EM.scenes.recall(s.name); }
+    else if (/^[1-9]$/.test(k)){ const s=EM.scenes.quick()[+k-1]; if (s) EM.scenes.recall(s.name); }
     else if (k==='t') EM.clock.tap(); else if (k==='n') EM.editor.cut('main'); else if (k==='o') EM.editor.cut('ovl');
     else if (k==='b') S.set('vis.flashHeld',true); else if (k==='l') S.set('track.loop',!S.get('track.loop'));
     else if (k==='v') EM.recorder.videoOn?EM.recorder.stopVideo():EM.recorder.startVideo(); else if (k==='w') EM.recorder.captureOn?EM.recorder.stopCapture():EM.recorder.startWav();
     else if (k==='f') fullscreen(); else if (k==='h') S.set('ui.hidden',!S.get('ui.hidden')); else if (k==='r') randomTab(e.shiftKey?'all':S.get('ui.tab'));
-    else if (k==='s'){ EM.scenes.save(EM.scenes.current||'My scene'); toast('Scene saved'); } });
+    else if (k==='s') saveAll(''); });
     addEventListener('keyup',e=>{ if (e.key.toLowerCase()==='b') S.set('vis.flashHeld',false); }); }
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
