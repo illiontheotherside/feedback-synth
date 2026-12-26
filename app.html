@@ -367,6 +367,9 @@ body.rack-flipped{overflow:hidden}
 .gpstream{display:block;width:100%;height:56px;margin:6px 0;border-radius:3px;box-shadow:inset 0 0 0 1px #0006}
 .pllane{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:6px 0}.pllane button{padding:6px 0;font-family:var(--mono,monospace)}
 
+#scoreview{position:fixed;inset:0;z-index:9000;background:#1b1916f2;display:flex;flex-direction:column;padding:10px;gap:8px}#scoreview .scorebar{flex-wrap:wrap;gap:6px;align-items:center;color:#f4ecd8}.scorebox{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#f4ecd8;border-radius:4px}.scorebox svg{display:block;max-width:none}
+@media (max-width:700px){.scorebox svg{width:1100px;height:auto}}
+@media print{body.printscore>*:not(#scoreview){display:none!important}body.printscore #scoreview{position:static;background:none;padding:0}body.printscore .scorebar{display:none}body.printscore .scorebox{overflow:visible}body.printscore .scorebox svg{width:100%;height:auto}}
 .bwdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 8px #7fd4ff;margin-right:8px;vertical-align:middle}.bwstates button{font-size:12px;padding:4px 8px}.bwstates button.on{outline:2px solid #7fd4ff}.bwdesc{font-size:12px;opacity:.8;margin:4px 0}.bwbands button{font-size:12px;padding:4px 8px}
 .pvread{font:600 14px var(--mono,'Share Tech Mono',monospace);color:#ffb347;background:#0b0b0a;padding:6px 10px;border-radius:3px;margin:6px 0;box-shadow:inset 0 0 0 1px #0008}
 </style></head>
@@ -5458,7 +5461,7 @@ EM.fe = (function(){
     else if (mv.t==='patch'){ const [sec,nm]=String(mv.k).split('::'); if (EM.patches) EM.patches.load(sec,nm); }
     else if (mv.t==='on') power(mv.k,true); else if (mv.t==='off') power(mv.k,false); else if (mv.t==='tog') power(mv.k,!isOn(mv.k));
     else if (mv.t==='press') press(mv.k);
-    else if (mv.t==='mood'){ if (EM.moods) EM.moods.apply(mv.k, !!mv.full, mv.bpm); }
+    else if (mv.t==='mood'){ if (EM.moods) EM.moods.apply(mv.k, !!mv.full, mv.bpm, mv.sc); }
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
@@ -5513,30 +5516,36 @@ EM.fe = (function(){
     // Piece length: the plain piece is about 38 bars; longer pieces stretch steps (up to 4x) and add build, peak and break cycles
     const mBpm=MD?Math.round(MD.bpm[0]+Math.random()*(MD.bpm[1]-MD.bpm[0])):0, dur=S.get('fe.dur'), barS=MD?240/mBpm:beatMs()*4/1000, T=dur==='auto'?38:Math.max(8,+dur*60/barS), f=T/38;
     const cyc=Math.max(1,Math.min(4,Math.round(Math.sqrt(f)))), nb=3, np=MD?Math.max(2,Math.round(4*(.5+MD.energy))):4;
-    const P=[];
+    const P=[], tag=n=>{ for (const s of P) if (!s.sec) s.sec=n; };
     // intro: a scene, most things off, one sound and one picture device in
     P.push({len:'4',prob:1,moves:[...(linked.length?[{t:'scene',k:pick(linked)}]:[]), ...snd.slice(1).map(([k])=>({t:'off',k})), ...vis.slice(1).map(([k])=>({t:'off',k})),
       {t:'on',k:'loop'}, {t:'on',k:snd[0][0]}, {t:'press',k:snd[0][1]}, ...(has('vis.master')?[jump('vis.master',.35)]:[])]});
     P.push({len:'4',prob:1,moves:[{t:'on',k:vis[0][0]},{t:'press',k:vis[0][1]}, ...(has('vis.master')?[glide('vis.master',.7)]:[]), {t:'press',k:'random-editing'}]});
+    tag('Intro');
     for (let c=0;c<cyc;c++){
     // build: one more device each step, re-rolled as it comes in, with cuts
     for (let i=1;i<=nb;i++){ const s=snd[i%snd.length], v=vis[i%vis.length];
       P.push({len:'2',prob:1,moves:[{t:'on',k:s[0]},{t:'press',k:s[1]}, ...(i%2?[{t:'on',k:v[0]},{t:'press',k:v[1]}]:[]), {t:'press',k:'cut-main'}, ...(has('space.flt.cut')&&i===nb?[glide('space.flt.cut',.85)]:[])]}); }
+    tag('Build');
     // peak: everything moving, re-rolled every step, feedback and the mixer
     for (let i=0;i<np;i++) P.push({len:'2',prob:1,moves:[{t:'press',k:pick(vis)[1]},{t:'press',k:pick(snd)[1]},{t:'press',k:'cut-main'}, ...(i===0?[{t:'on',k:'vis.fx.vfb#on'},{t:'press',k:'random-looks'}]:[]), ...(i===1?[{t:'press',k:'random-mods'}]:[]), ...(i===2&&S.meta('vx.on')?[{t:'press',k:'random-vmix'}]:[]), ...(i===3?[{t:'press',k:'random-links'}]:[])]});
+    tag('Peak');
     // break: strip it down, freeze the sound
     P.push({len:'4',prob:1,moves:[...[1,2,3,4].map(i=>({t:'off',k:'seq.s'+i+'.on'})), {t:'off',k:'vx.on'}, {t:'on',k:'spec.on'}, {t:'on',k:'spec.freeze'}, ...(has('spec.blur')?[jump('spec.blur',.95)]:[]), {t:'off',k:'vis.fx.vfb#on'}, {t:'on',k:'vis.col#on'}, {t:'press',k:'random-colour'}]});
     P.push({len:'2',prob:1,moves:[{t:'off',k:'spec.freeze'}, {t:'on',k:snd[0][0]}, {t:'press',k:snd[0][1]}, {t:'press',k:'fs-go'}]});
+    tag('Break');
     }
     // finale: back in, everything at once
     P.push({len:'4',prob:1,moves:[...snd.slice(0,4).map(([k])=>({t:'on',k})), ...vis.slice(0,3).map(([k])=>({t:'on',k})), {t:'on',k:'vis.fx.vfb#on'}, {t:'press',k:'random-mapping'}, {t:'press',k:'cut-main'}]});
+    tag('Finale');
     // outro: thin out and fade
     P.push({len:'4',prob:1,moves:[...snd.slice(1).map(([k])=>({t:'off',k})), ...vis.slice(1).map(([k])=>({t:'off',k})), ...(has('space.echo.fb')?[{t:'on',k:'space.echo.on'},glide('space.echo.fb',.85)]:[]), ...(has('vis.master')?[glide('vis.master',0)]:[])]});
     P.push({len:'2',prob:1,moves:[{t:'off',k:'loop'}, ...snd.slice(0,1).map(([k])=>({t:'off',k}))]});
+    tag('Outro');
     if (MD){   // the mood: set up at the top, re-asserted after every step's dice; calm moods drop the cuts and take longer steps
       for (const st of P){ if (MD.energy<.35) st.moves=st.moves.filter(m=>m.k!=='cut-main'); if (!MD.beat) st.moves=st.moves.filter(m=>!/^random-cart|^seq\./.test(m.k)||m.t==='off'); st.moves.push({t:'mood',k:mood});
         if (dur==='auto'&&MD.slow!==1) st.len=String(Math.max(1,Math.min(16,(+st.len)*MD.slow))); }
-      P[0].moves.unshift({t:'mood',k:mood,full:true,bpm:mBpm}); }
+      P[0].moves.unshift({t:'mood',k:mood,full:true,bpm:mBpm,sc:MD.sc[Math.floor(Math.random()*MD.sc.length)]}); }
     for (const st of P) st.moves=st.moves.filter(m=>!skipped(m));
     if (P.length>MAX){ const out=P.slice(-3); P.length=MAX-3; P.push(...out); }
     // fit the time: stretch (or shrink) the middle steps, then add peak steps, until the piece is about T bars long
@@ -5545,7 +5554,7 @@ EM.fe = (function(){
       while (sum()>T*1.08 && guard++<400){ const c=P.filter(st=>+st.len>1); if (!c.length) break; const st=c.reduce((a,b)=>+b.len>+a.len?b:a); st.len=String(+st.len/2); }
       while (sum()<T*.95 && guard++<800){ const mid=P.slice(2,-2).filter(st=>+st.len<16&&sum()+(+st.len)<=T*1.05);
         if (mid.length){ const st=mid.reduce((a,b)=>+b.len<+a.len?b:a); st.len=String(+st.len*2); continue; }
-        if (P.length>=MAX) break; const pk={len:String(Math.min(16,Math.max(1,2**Math.floor(Math.log2(Math.max(1,T-sum())))))),prob:1,moves:[{t:'press',k:pick(vis)[1]},{t:'press',k:pick(snd)[1]},{t:'press',k:'cut-main'}].filter(m=>!skipped(m))};
+        if (P.length>=MAX) break; const pk={sec:'Peak',len:String(Math.min(16,Math.max(1,2**Math.floor(Math.log2(Math.max(1,T-sum())))))),prob:1,moves:[{t:'press',k:pick(vis)[1]},{t:'press',k:pick(snd)[1]},{t:'press',k:'cut-main'}].filter(m=>!skipped(m))};
         P.splice(2+Math.floor(Math.random()*(P.length-4)),0,pk); } }
     S.set('fe.steps',P); S.set('fe.n',P.length); S.set('fe.mode','fwd'); S.set('fe.end','stop');
     return {mood:MD?MD.name:'', n:P.length, sec:Math.round(P.reduce((a,st)=>a+(+st.len),0)*barS)}; }
@@ -5732,8 +5741,8 @@ EM.moods = (function(){
   const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).map(([k,m])=>({[k]:m.name})));
   S.define('fe.mood','none',{label:'Mood',options:OPTS});
   const get=k=>M[k]||null;
-  function apply(k, full, bpm){ const m=M[k]; if (!m) return;
-    if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=pick(m.sc); if (m.key!=null) p.key=m.key; S.set('synth.p',p,'fe');
+  function apply(k, full, bpm, sc){ const m=M[k]; if (!m) return;
+    if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=sc&&m.sc.includes(sc)?sc:pick(m.sc); if (m.key!=null) p.key=m.key; S.set('synth.p',p,'fe');
       if (m.kit&&EM.kit&&EM.kit.load) EM.kit.load(m.kit);
       if (m.beat){ const b=m.beat; set('pl.bm.x',b.x); set('pl.bm.y',b.y); set('pl.bm.chaos',b.chaos||0); set('pl.bm.swing',b.swing||0); set('pl.bm.on',true); }
       if (m.look){ set('char.look',m.look); set('char.amt',+r(.4,.75).toFixed(2)); set('char.on',true); } }
@@ -9967,6 +9976,7 @@ EM.uiFe = (function(){
     root=section('Chaos Conductor',{color:'red',key:'fe',sub:'Plays the whole rig like a player: each step lasts some bars and fires moves: recall a scene, switch devices on or off, press any 🎲 or performance button, move any slider (jump or glide). Compose writes a whole piece; Improvise adds moves of its own. Renders play it exactly.'},
       row(playB, button('🎲 Compose',()=>{ const r=F.compose(); sel=0; renderPads(); renderEd(); toast('Composed a '+(r.mood?r.mood+' ':'')+r.n+'-step piece, about '+Math.floor(r.sec/60)+':'+String(r.sec%60).padStart(2,'0')+' at this tempo: intro, build, peak, break, finale, outro'); },{learn:'fe-compose',title:'Write a whole piece from the devices the rig has'}),
         button('🎬 Render piece',()=>{ const s=F.length()+4, m=Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); toast('Rendering the piece ('+m+') with the settings in Record & render. Progress shows there.'); const rs=document.querySelector('[data-sec="record"]'); if (rs) rs.scrollIntoView({behavior:'smooth',block:'start'}); F.render(); },{learn:'fe-render',title:'Make an MP4 of the whole piece from step 1, exactly as composed'}),
+        button('📜 Score',()=>{ if ((S.get('fe.n')|0)<1) return toast('Compose or write a piece first'); EM.score.open(); },{learn:'fe-score',title:'Graphic score of the piece for musicians who play along: download, print or share'}),
         button('🎲 Variation',()=>{ F.vary(); renderPads(); renderEd(); },{learn:'fe-vary',title:'Change about a quarter of the moves'}),
         button('🎲 Random steps',()=>{ const N=S.get('fe.n')|0; for (let i=0;i<N;i++) F.randomStep(i); renderPads(); renderEd(); },{learn:'fe-step',title:'Random moves on every step'}),
         button('Clear',()=>{ S.set('fe.steps',Array.from({length:8},F.blank)); S.set('fe.n',8); sel=0; renderPads(); renderEd(); })),
@@ -9982,6 +9992,111 @@ EM.uiFe = (function(){
     renderPads(); pane.prepend(root); setTimeout(renderEd,0); return root;
   }
   return { build, renderEd };
+})();
+
+/* ---- ui/score.js ---- */
+/* Electric Mountain · ui/score.js — Score: turns a Chaos Conductor piece into a graphic score for musicians who play along.
+   Header (tempo, key, pitch set, length), then systems of bars: rehearsal letters per step, sections, an energy curve,
+   one lane per device (line = playing, ◆ = re-rolled, ramp = glide, ▲ = scene) and the picture's lanes in grey,
+   then a cue sheet in words for each letter. Download as SVG or PNG, print to PDF, or share (phones). */
+EM.score = (function(){
+  const S=EM.state, F=()=>EM.fe, {h,button}=EM.ui;
+  const SCALES={'minor':[0,2,3,5,7,8,10],'major':[0,2,4,5,7,9,11],'dorian':[0,2,3,5,7,9,10],'phrygian':[0,1,3,5,7,8,10],'lydian':[0,2,4,6,7,9,11],'mixolydian':[0,2,4,5,7,9,10],'harmonic minor':[0,2,3,5,7,8,11],
+    'pentatonic minor':[0,3,5,7,10],'pentatonic major':[0,2,4,7,9],'hirajoshi':[0,2,3,7,8],'whole tone':[0,2,4,6,8,10],'chromatic':[0,1,2,3,4,5,6,7,8,9,10,11]};
+  const NN=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+  const PIC=new Set(['sources','effects','key','warp','colour','fs','vx']);
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const CUE={
+    Intro:['Sparse. Long tones around the root, lots of space. Listen to the rig first.','Enter quietly; let one sound speak at a time.'],
+    Build:['Add a little each phrase: a new note, a new layer, more movement. Follow the energy curve up.','Build with the rig: short motifs, rising register.'],
+    Peak:['Full and dense. Lock to the pulse, trade figures, push the dynamics.','Everyone active: repeat, vary, collide.'],
+    Break:['Drop out, or hold one sustained note very quietly. The rig freezes its sound here.','Silence or a single held tone; let the room ring.'],
+    Finale:['All in, loudest point of the piece. Restate the strongest idea you played.','Tutti: big, bright, together.'],
+    Outro:['Thin out one by one and fade with the echoes. End on the root or on silence.','Decay: longer notes, softer, fewer.']};
+  const BEATLESS={Peak:'Full and dense but free in time: swells, clusters, overlapping long tones.',Build:'Add layers slowly; free time, no fixed pulse.'};
+
+  function model(){ const fe=F(), N=S.get('fe.n')|0, steps=(S.get('fe.steps')||[]).slice(0,N); let bpm=0, sc='', mood='', key=+(S.get('synth.p')||{}).key||0;
+    for (const st of steps) for (const m of st.moves||[]) if (m.t==='mood'&&m.full){ bpm=bpm||+m.bpm; sc=sc||m.sc||''; const md=EM.moods&&EM.moods.get(m.k); if (md){ mood=md.name; if (md.key!=null) key=md.key; if (!sc) sc=md.sc[0]; } }
+    const p=S.get('synth.p')||{}; bpm=bpm||+p.bpm||120; sc=sc||p.scale||'minor';
+    const md=EM.moods&&EM.moods.M&&Object.values(EM.moods.M).find(x=>x.name===mood), beatless=md?!md.beat:false;
+    const lanes=new Map(), on={}, rows=[]; let bar=0;
+    const lane=g=>{ if (!lanes.has(g)) lanes.set(g,{g, name:fe.GROUPS[g]||g, pic:PIC.has(g), spans:[], marks:[]}); return lanes.get(g); };
+    steps.forEach((st,i)=>{ const len=+st.len||1, sec=st.sec||(i===0?'Intro':i===steps.length-1?'Outro':'Peak'), ch=[];
+      for (const m of st.moves||[]){ if (m.t==='mood') continue; const g=fe.groupOf(m); if (!g) continue; const L=lane(g), sw=/(\.on|#on)$|^loop$/.test(m.k||'');
+        if (m.t==='scene'){ L.marks.push({bar,t:'scene',txt:m.k}); ch.push('scene “'+m.k+'”'); }
+        else if ((m.t==='on'||m.t==='off'||m.t==='tog')&&sw){ const v=m.t==='tog'?!on[g]:m.t==='on'; if (v!==!!on[g]) ch.push((v?'+ ':'– ')+L.name); on[g]=v; }
+        else if (m.t==='on'||m.t==='off'){ L.marks.push({bar,t:'ev',txt:(m.t==='on'?'':'end ')+String(m.k).split('.').pop()}); }
+        else if (m.t==='press'){ L.marks.push({bar,t:'roll'}); if (!/^cut-|^random-(editing|looks|mapping|mods|sources)/.test(m.k)) on[g]=true; }
+        else if (m.t==='set'){ L.marks.push({bar,t:m.glide?'glide':'jump'}); } }
+      for (const L of lanes.values()) if (on[L.g]) L.spans.push([bar,bar+len]);
+      const act=[...lanes.values()].filter(L=>on[L.g]&&!L.pic).length;
+      rows.push({i, bar, len, sec, act, ch}); bar+=len; });
+    const mx=Math.max(1,...rows.map(r=>r.act)); rows.forEach(r=>r.e=r.act/mx);
+    const ints=SCALES[sc]||SCALES.minor, NS=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], nm=[5,10,3,8,1].includes(key)||/minor|phrygian|dorian/.test(sc)&&[0,2,7].includes(key)?NN:NS, pset=ints.map(x=>nm[(key+x)%12]);
+    const merged=[...lanes.values()].map(L=>{ const sp=[]; for (const s of L.spans){ const l=sp[sp.length-1]; if (l&&l[1]===s[0]) l[1]=s[1]; else sp.push([...s]); } L.spans=sp; return L; })
+      .filter(L=>L.spans.length||L.marks.length).sort((a,b)=>(a.pic-b.pic)||(a.g==='loop'?-1:b.g==='loop'?1:0));
+    return {rows, lanes:merged, bars:bar, bpm, sc, key, pset, mood, beatless, sec:Math.round(bar*240/bpm)}; }
+
+  const mmss=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+  const letter=i=>i<26?String.fromCharCode(65+i):String.fromCharCode(65+Math.floor(i/26)-1)+String.fromCharCode(65+i%26);
+  function svg(title){ const M=model(), W=1100, LX=170, BPS=32, bw=(W-LX-20)/BPS, LH=15, nsys=Math.max(1,Math.ceil(M.bars/BPS));
+    const sysH=26+20+44+M.lanes.length*LH+10, top=150; let y=top, o=[];
+    const ink='#1d1a16', pap='#f4ecd8', red='#b3321f', blu='#2b5d8a', gry='#9a9184';
+    o.push(`<rect width="${W}" height="__H__" fill="${pap}"/>`);
+    o.push(`<text x="40" y="54" font-size="30" font-weight="700" fill="${ink}" font-family="Georgia,serif">${esc(title)}</text>`);
+    o.push(`<text x="40" y="82" font-size="14" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${esc([M.mood&&('Mood: '+M.mood),'♩ = '+M.bpm,'4/4',NN[M.key]+' '+M.sc,M.bars+' bars',mmss(M.sec)].filter(Boolean).join('   ·   '))}</text>`);
+    o.push(`<text x="40" y="104" font-size="14" fill="${ink}" font-family="Helvetica,Arial,sans-serif">Pitch set: ${esc(M.pset.join('  '))}${M.beatless?'   ·   free time (the rig keeps no beat)':''}</text>`);
+    o.push(`<text x="40" y="126" font-size="12" fill="${gry}" font-family="Helvetica,Arial,sans-serif">Electric Mountain · Chaos Conductor score · any instruments. Line = sounding, ◆ = changes, ramp = glides, ▲ = scene. Grey lanes are the picture (cue only).</text>`);
+    const SC={Intro:'#d8cdb0',Build:'#e3c98c',Peak:'#e9a66d',Break:'#bcc7c9',Finale:'#e98b6d',Outro:'#d8cdb0'};
+    for (let s=0;s<nsys;s++){ const b0=s*BPS, b1=Math.min(M.bars,b0+BPS), X=b=>LX+(b-b0)*bw;
+      o.push(`<text x="40" y="${y+14}" font-size="11" fill="${gry}" font-family="Helvetica,Arial,sans-serif">bars ${b0+1}–${b1} · ${mmss(b0*240/M.bpm)}</text>`);
+      for (let b=b0;b<=b1;b++){ const x=X(b); o.push(`<line x1="${x}" y1="${y+20}" x2="${x}" y2="${y+sysH-6}" stroke="${b%4?'#d9cfba':'#b9ad94'}" stroke-width="${b%4?.5:1}"/>`); if (b%4===0&&b<b1) o.push(`<text x="${x+2}" y="${y+16}" font-size="10" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${b+1}</text>`); }
+      let yy=y+20;
+      for (const r of M.rows){ if (r.bar+r.len<=b0||r.bar>=b1) continue; const x0=X(Math.max(r.bar,b0)), x1=X(Math.min(r.bar+r.len,b1));
+        o.push(`<rect x="${x0}" y="${yy}" width="${x1-x0}" height="20" fill="${SC[r.sec]||'#ddd'}" stroke="${pap}" stroke-width="1"/>`);
+        if (r.bar>=b0){ o.push(`<rect x="${x0+2}" y="${yy+3}" width="16" height="14" fill="${pap}" stroke="${ink}" stroke-width="1"/><text x="${x0+10}" y="${yy+14}" font-size="11" font-weight="700" text-anchor="middle" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${letter(r.i)}</text>`);
+          if (x1-x0>60) o.push(`<text x="${x0+22}" y="${yy+14}" font-size="11" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${r.sec}</text>`); } }
+      o.push(`<text x="40" y="${yy+14}" font-size="11" fill="${ink}" font-family="Helvetica,Arial,sans-serif">Section</text>`); yy+=24;
+      // energy
+      let d=''; for (const r of M.rows){ if (r.bar+r.len<=b0||r.bar>=b1) continue; const x0=X(Math.max(r.bar,b0)), x1=X(Math.min(r.bar+r.len,b1)), ey=yy+36-r.e*32; d+=(d?'L':'M')+x0+','+ey+'L'+x1+','+ey; }
+      if (d) o.push(`<path d="${d}L${X(b1)},${yy+36}L${X(b0)},${yy+36}Z" fill="${red}" fill-opacity=".18" stroke="${red}" stroke-width="1.5"/>`);
+      o.push(`<text x="40" y="${yy+24}" font-size="11" fill="${ink}" font-family="Helvetica,Arial,sans-serif">Energy</text>`); yy+=44;
+      for (const L of M.lanes){ const c=L.pic?gry:blu, ly=yy+LH/2;
+        o.push(`<text x="40" y="${ly+4}" font-size="11" fill="${L.pic?gry:ink}" font-family="Helvetica,Arial,sans-serif">${esc(L.name)}</text>`);
+        for (const [a,z] of L.spans){ if (z<=b0||a>=b1) continue; o.push(`<line x1="${X(Math.max(a,b0))}" y1="${ly}" x2="${X(Math.min(z,b1))}" y2="${ly}" stroke="${c}" stroke-width="${L.pic?3:5}" stroke-linecap="round"/>`); }
+        for (const m of L.marks){ if (m.bar<b0||m.bar>=b1) continue; const x=X(m.bar)+4;
+          if (m.t==='roll') o.push(`<path d="M${x},${ly-5}L${x+4},${ly}L${x},${ly+5}L${x-4},${ly}Z" fill="${red}"/>`);
+          else if (m.t==='glide') o.push(`<path d="M${x},${ly+5}L${x+bw*2},${ly-5}L${x+bw*2},${ly+5}Z" fill="${red}" fill-opacity=".5"/>`);
+          else if (m.t==='scene') o.push(`<path d="M${x},${ly-6}L${x+6},${ly+5}L${x-6},${ly+5}Z" fill="${ink}"/><text x="${x+9}" y="${ly+4}" font-size="9" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${esc(m.txt)}</text>`);
+          else o.push(`<text x="${x+2}" y="${ly-3}" font-size="8" fill="${red}" font-family="Helvetica,Arial,sans-serif">${esc(m.txt)}</text>`); }
+        yy+=LH; }
+      y+=sysH+18; }
+    // cue sheet
+    o.push(`<text x="40" y="${y+10}" font-size="18" font-weight="700" fill="${ink}" font-family="Georgia,serif">Cues</text>`); y+=26;
+    const wrap=(t,n)=>{ const w=t.split(' '), L=[]; let l=''; for (const x of w){ if ((l+' '+x).length>n){ L.push(l); l=x; } else l=l?l+' '+x:x; } if (l) L.push(l); return L; };
+    for (const r of M.rows){ const base=(M.beatless&&BEATLESS[r.sec])||(CUE[r.sec]||CUE.Peak)[r.i%2], dyn=r.e<.25?'pp':r.e<.5?'p':r.e<.75?'mf':'ff';
+      const t=`${base} Dynamic ${dyn}.`+(r.ch.length?' Rig: '+r.ch.join(', ')+'.':'');
+      o.push(`<rect x="40" y="${y-11}" width="18" height="15" fill="${pap}" stroke="${ink}"/><text x="49" y="${y}" font-size="11" font-weight="700" text-anchor="middle" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${letter(r.i)}</text>`);
+      o.push(`<text x="66" y="${y}" font-size="11" fill="${gry}" font-family="Helvetica,Arial,sans-serif">bar ${r.bar+1} · ${mmss(r.bar*240/M.bpm)} · ${r.len} bar${r.len>1?'s':''} · ${r.sec}</text>`);
+      for (const l of wrap(t,140)){ y+=15; o.push(`<text x="66" y="${y}" font-size="12" fill="${ink}" font-family="Helvetica,Arial,sans-serif">${esc(l)}</text>`); } y+=22; }
+    const H=Math.ceil(y+20);
+    return {M, W, H, text:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`+o.join('').replace('__H__',H)+'</svg>'}; }
+
+  async function png(sv){ const img=new Image(), url=URL.createObjectURL(new Blob([sv.text],{type:'image/svg+xml'})); await new Promise((ok,no)=>{ img.onload=ok; img.onerror=no; img.src=url; });
+    const c=document.createElement('canvas'); c.width=sv.W*2; c.height=sv.H*2; const g=c.getContext('2d'); g.scale(2,2); g.drawImage(img,0,0); URL.revokeObjectURL(url); return await new Promise(r=>c.toBlob(r,'image/png')); }
+  let ov=null;
+  function open(){ const title=(S.get('rec.name')&&S.get('rec.name')!=='electric-mountain'?S.get('rec.name'):'')||('Chaos Conductor piece'+(model().mood?' · '+model().mood:'')); const sv=svg(title), fn=title.replace(/[\\/:*?"<>|]+/g,'').trim()||'score';
+    if (ov) ov.remove(); const box=h('div',{class:'scorebox'}); box.innerHTML=sv.text;
+    const save=(b,n)=>EM.save?EM.save(b,n):(()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=n; a.click(); })();
+    ov=h('div',{id:'scoreview',role:'dialog','aria-label':'Score'},
+      h('div',{class:'row scorebar'}, h('b',{},'Score'),
+        button('⬇ SVG',()=>save(new Blob([sv.text],{type:'image/svg+xml'}),fn+' - score.svg'),{title:'Vector file, sharp at any size'}),
+        button('⬇ PNG',async()=>save(await png(sv),fn+' - score.png'),{title:'Picture, easy to text or email'}),
+        button('🖨 Print / PDF',()=>{ document.body.classList.add('printscore'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('printscore'),500); },50); },{title:'Print, or save as PDF from the print dialog'}),
+        ...(navigator.canShare?[button('Share',async()=>{ const f=new File([await png(sv)],fn+' - score.png',{type:'image/png'}); if (navigator.canShare({files:[f]})) navigator.share({files:[f],title:fn}).catch(()=>{}); else save(f,f.name); },{title:'Send the score to the players'})]:[]),
+        button('✕ Close',()=>{ ov.remove(); ov=null; })), box);
+    document.body.append(ov); return sv; }
+  return { model, svg, open, png };
 })();
 
 /* ---- ui/midi.js ---- */
@@ -10520,6 +10635,7 @@ EM.tour = (function(){
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
       {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it downloads when it's done.</p>`},
+      {el:'[data-learn="fe-score"]',t:'Score',b:`<p>Turns the piece into a graphic score for musicians who play along live: tempo, key and the notes of the scale at the top, then lettered cues, sections, an energy curve and a lane for every device (line = sounding, ◆ = changes, ramp = glides). A cue sheet below says in words what to play at each letter. Download it as SVG or PNG, print it or save a PDF, or share it from your phone.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
       {el:'.fepads',t:'Steps',b:`<p>The lit pad is playing, with a bar showing how far through it is. ${tap} a pad to edit it below.</p>`},
