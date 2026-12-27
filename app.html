@@ -6720,20 +6720,28 @@ EM.recorder = (function(){
     const PR=await probeAudio(ac,tone,0,tone.length,ch,sr);
     const target=new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({target, fastStart:'in-memory', firstTimestampBehavior:'offset', video:{codec:'avc',width:W,height:H,frameRate:FPS}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
-    const L={muxer, target, err:null, frames:0, dropped:0, aPos:0, last:-1e9, lastKey:-1e9, t0:performance.now(), W, H};
+    const L={muxer, target, err:null, frames:0, dropped:0, aPos:0, lastKey:-1e9, t0:performance.now(), W, H};
     L.vEnc=new VideoEncoder({output:(c,m)=>{ try{ muxer.addVideoChunk(c,m); }catch(e){ L.err=e; } }, error:e=>L.err=e}); L.vEnc.configure(vc.cfg);
     L.aEnc=new AudioEncoder({output:mkAudioOut(muxer,ac,ch,sr), error:e=>L.err=e}); L.aEnc.configure(PR.cfg);
     L.tap=EM.audio.newTap((l,r)=>{ if (L.err || L.aEnc.state!=='configured') return; const n=l.length, src={getChannelData:c=>c?r:l};
       const ad=mkAD(src,0,n,ch,sr,Math.round(L.aPos*1e6/sr),PR.fmt); L.aEnc.encode(ad); ad.close(); L.aPos+=n; });
-    L.grab=()=>{ const t=performance.now(); if (L.err || t-L.last<15) return;
-      if (L.vEnc.encodeQueueSize>3){ L.dropped++; return; } // the encoder is behind: skip a frame rather than stall the picture
+    /* Constant 60 fps for editors like Premiere: frame n is always stamped n/60 s. Each drawn picture fills every
+       1/60 s slot up to now (repeating it when the picture ran slower than 60), so no two frames share a time,
+       no slot is missing, and the picture stays in step with the sound however busy the visuals get. */
+    const US=1e6/FPS; L.n=-1;
+    L.grab=force=>{ if (L.err) return;
       if (cv.width!==W+(cv.width&1) || cv.height!==H+(cv.height&1)) return; // picture size changed mid-recording
-      L.last=t; const ts=Math.round((t-L.t0)*1000), key=t-L.lastKey>=2000; if (key) L.lastKey=t;
-      const vf=new VideoFrame(cv,{timestamp:ts, duration:Math.round(1e6/FPS), visibleRect:{x:0,y:0,width:W,height:H}}); L.vEnc.encode(vf,{keyFrame:key}); vf.close(); L.frames++; };
+      const n=Math.round((performance.now()-L.t0)/1000*FPS); if (n<=L.n) return; // too soon for the next 1/60 s slot
+      if (force!==true && L.vEnc.encodeQueueSize>6){ L.dropped++; return; } // the encoder is behind: a later picture fills these slots
+      const base=new VideoFrame(cv,{timestamp:0, visibleRect:{x:0,y:0,width:W,height:H}});
+      for (let k=L.n+1;k<=n;k++){ const key=k-L.lastKey>=2*FPS; if (key) L.lastKey=k;
+        const vf=new VideoFrame(base,{timestamp:Math.round(k*US), duration:Math.round((k+1)*US)-Math.round(k*US)}); L.vEnc.encode(vf,{keyFrame:key}); vf.close(); L.frames++; }
+      base.close(); L.n=n; };
     EM.output.post.push(L.grab); live=L; return true;
   }
   async function stopLive(){
     const L=live; live=null; const i=EM.output.post.indexOf(L.grab); if (i>=0) EM.output.post.splice(i,1);
+    try{ L.grab(true); }catch(e){ console.warn(e); } // fill the last slots up to now, so the picture runs as long as the sound
     ev.dispatchEvent(new Event('change')); EM.ui.toast('Finishing the video…');
     try{ await L.tap.stop(); await L.vEnc.flush(); await L.aEnc.flush(); if (L.err) throw L.err; L.muxer.finalize();
       EM.save(new Blob([L.target.buffer],{type:'video/mp4'}), fname('mp4'));
@@ -11645,7 +11653,7 @@ EM.tour = (function(){
       {el:'#tab-mod button.modassign',t:'Assign mod',b:`<p>Press it, then ${tap.toLowerCase()} any slider in the rig and pick what moves it and how far: sound, picture or a modulator. Linked sliders show ∿ and a moving red line. Press <em>Done assigning</em> when finished.</p>`},
       {el:'[data-sec="modlinks"] .modlinks',t:'Your links',b:`<p>Every link is listed here to edit or remove. Modulators and links are saved with scenes. Modulators also appear as sources in effect mappings, the Sound tab, console automation and the video mixer.</p>`}]},
     record:{name:'Record & render',sub:'Save a video or WAV',steps:[
-      {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp; for the cleanest file use Render below.</p>`},
+      {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp, at a steady 60 frames a second so it drops straight into Premiere or any editor in sync with the sound; for the cleanest file use Render below.</p>`},
       {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
