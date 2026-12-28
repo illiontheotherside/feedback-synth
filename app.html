@@ -11808,7 +11808,7 @@ EM.app = (function(){
     allSel.onchange=()=>{ if (allSel.value) EM.scenes.recall(allSel.value); allSel.value=''; };
     const flash=button('Flash',()=>{},{learn:'flash'}); flash.onpointerdown=()=>S.set('vis.flashHeld',true); for (const e of ['pointerup','pointerleave','pointercancel']) flash.addEventListener(e,()=>S.set('vis.flashHeld',false));
     const tapB=button('Tap',()=>{ const b=EM.clock.tap(); tapB.textContent=b?'Tap · '+b:'Tap'; },{learn:'tap'});
-    return section('Perform',{color:'grn',key:'perform',sub:'Scenes recall sound, visuals and the loop together. 💾 Save everything (key S) brings the whole moment back. Keys 1–9.'},
+    return section('Perform',{color:'grn',key:'perform',sub:(VIZ?'Scenes recall the looks, the sampler and the mix together.':'Scenes recall sound, visuals and the loop together.')+' 💾 Save everything (key S) brings the whole moment back. Keys 1–9.'},
       sceneBtns, row(allSel, sname, button('💾 Save everything',()=>saveAll(sname.value),{class:'primary',id:'saveAll',title:'Sound, visuals, the looks showing, the console, Intensity and your loaded media (S)'}),
         button('Save settings only',()=>{ const n=EM.scenes.save(sname.value||EM.scenes.current||'My scene'); if (n) toast('Scene saved: '+n+' (no console or media)'); },{title:'Sound, visuals and the loop, as before'}),
         button('Delete',()=>{ if (EM.scenes.current && !EM.scenes.all().find(s=>s.builtin&&s.name===EM.scenes.current)) EM.scenes.del(EM.scenes.current); })),
