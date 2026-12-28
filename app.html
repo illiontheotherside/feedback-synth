@@ -372,6 +372,11 @@ body.rack-flipped{overflow:hidden}
 @media print{body.printscore>*:not(#scoreview){display:none!important}body.printscore #scoreview{position:static;background:none;padding:0}body.printscore .scorebar{display:none}body.printscore .scorebox{overflow:visible}body.printscore .scorebox svg{width:100%;height:auto}}
 .bwdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#7fd4ff;box-shadow:0 0 8px #7fd4ff;margin-right:8px;vertical-align:middle}.bwstates button{font-size:12px;padding:4px 8px}.bwstates button.on{outline:2px solid #7fd4ff}.bwdesc{font-size:12px;opacity:.8;margin:4px 0}.bwbands button{font-size:12px;padding:4px 8px}
 .pvread{font:600 14px var(--mono,'Share Tech Mono',monospace);color:#ffb347;background:#0b0b0a;padding:6px 10px;border-radius:3px;margin:6px 0;box-shadow:inset 0 0 0 1px #0008}
+
+/* Visualizer build: the Sound tab is only the Sampler */
+body.viz #tab-sound > :not(#smpMount):not(.vizhead){display:none!important}
+body.viz .vizhead{margin:4px 0 8px}
+body.viz label:has(> [data-path="listen.src"]), body.viz .ctl:has([data-path="listen.src"]){display:none!important}
 </style></head>
 <body>
 <script>
@@ -457,6 +462,7 @@ EM.mod = (function(){
   const S=EM.state, N=8, clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v;
   const SOUND={level:'Level',bass:'Bass',lowmid:'Low-mid',mid:'Mid',high:'Highs',centroid:'Tone brightness',beat:'Beat',onset:'Hit (onset)',flux:'Change (flux)',
     sNote:'Synth notes',sKick:'Synth kick',sSnare:'Synth snare',sHat:'Synth hats',sChord:'Synth chord',sScan:'Synth scan line',lfoSlow:'LFO slow',lfoFast:'LFO fast',rand:'Random per beat'};
+  if (EM.VIZ) Object.assign(SOUND,{sNote:'Tone (track)',sKick:'Kick (track)',sSnare:'Snare hit (track)',sHat:'Hats (track)',sChord:'Mids (track)',sScan:'Slow sweep'});
   const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
     motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
   const MAC={}; for (let i=1;i<=8;i++) MAC['k'+i]='Knob '+i; for (let i=1;i<=4;i++) MAC['b'+i]='Button '+i;   // the Combinator's macros
@@ -7786,7 +7792,8 @@ EM.sampler = (function(){
     picture:{pads:'Motion pads (grid)', scan:'Scan line (bright spots)', mhits:'Movement hits (where)', order:'In order, movement stutters'} };
   const isPic=m=>m in MODES.picture;
   for (let i=0;i<N;i++) S.define('smp.s'+(i+1), Object.assign({},DEF,{show:i===0}), {label:'Sampler '+(i+1)});
-  const cfg=i=>Object.assign({},DEF,S.get('smp.s'+(i+1)));
+  if (EM.VIZ) MODES.picture={}; // the Visualizer has no synth to play them
+  const cfg=i=>{ const c=Object.assign({},DEF,S.get('smp.s'+(i+1))); if (EM.VIZ && !(c.mode in MODES.music)) c.mode='hits'; return c; };
   const put=(i,o)=>S.set('smp.s'+(i+1),Object.assign({},S.raw('smp.s'+(i+1)),o),'smp');
   const COLS=['#7cf2c8','#ff5fa2','#ffcc66','#8fb4ff'], SCOL=['#b48cff','#ffb347','#5fe0ff','#7cf2c8','#ff5fa2','#ffcc66'];
   const tiny=document.createElement('canvas'); tiny.width=24; tiny.height=14; const tx=tiny.getContext('2d',{willReadFrequently:true});
@@ -10102,7 +10109,7 @@ EM.uiMix = function(root){
     else info.textContent=RS.take?`Live take ready: ${RS.take.duration.toFixed(1)} s. Set Sound to Live take below and press Render video for a clean MP4 of it. It isn\'t saved as a file unless you press Save take as WAV, and it is gone when the page reloads.`:''; }, {phase:90, every:15});
   const recSec=section('Record & render',{color:'red',key:'record',sub:'Record captures the picture and the whole mix live. Render makes an exact, high-quality MP4 from the track or your live take.'},
     row(recV, recW), toggle('rec.fromStart'), h('label',{class:'ctl'},h('span',{class:'lab'},'File name'),(()=>{ const i=h('input',{type:'text',value:S.get('rec.name'),'aria-label':'File name'}); i.oninput=()=>S.set('rec.name',i.value); return i; })()),
-    h('h3',{},'Render'), h('p',{class:'sub'},'Live take: record everything you play (synth, sampler, mic) into memory, then render it below as a clean, full-quality video.'), row(takeB, takeP, takeS), info, EM.uiRender ? EM.uiRender() : h('p',{class:'sub'},'Render is coming in the next step of the rebuild.'));
+    h('h3',{},'Render'), h('p',{class:'sub'},'Live take: record everything you play ('+(EM.VIZ?'track, sampler, mic':'synth, sampler, mic')+') into memory, then render it below as a clean, full-quality video.'), row(takeB, takeP, takeS), info, EM.uiRender ? EM.uiRender() : h('p',{class:'sub'},'Render is coming in the next step of the rebuild.'));
   root.append(consoleSec, vmix, recSec);
   render();
 };
@@ -10149,7 +10156,7 @@ EM.uiSampler = (function(){
     const add=button('＋ Add sampler',()=>{ for (let i=0;i<X.N;i++) if (!X.cfg(i).show){ X.put(i,{show:true}); return; } });
     const addSync=()=>{ add.disabled=Array.from({length:X.N},(_,i)=>X.cfg(i).show).every(Boolean); };
     for (let i=0;i<X.N;i++) S.on('smp.s'+(i+1),addSync);
-    root=section('Sampler',{color:'red',key:'sampler',sub:'Load a video or a sound file, record one, or record the rig itself: it gets cut into slices at its hits, and the music or the synth\'s picture plays the slices, picture, sound or both. A sampler with pictures joins the source pool; each has its own channel on the console.'},
+    root=section('Sampler',{color:'red',key:'sampler',sub:'Load a video or a sound file, record one, or record the rig itself: it gets cut into slices at its hits, and '+(EM.VIZ?'your track':'the music or the synth\'s picture')+' plays the slices, picture, sound or both. A sampler with pictures joins the source pool; each has its own channel on the console.'},
       ...Array.from({length:X.N},(_,i)=>card(i)), row(add, h('span',{class:'sub'},'up to 6, each with its own clip or take')));
     addSync();
     EM.loop.add('ui-sampler',()=>{ if (!root.isConnected || root.closest('[hidden]')) return; for (const c of cards){ const sl=X.SL[c.i]; if (!c.el.hidden && (sl.rec || sl.dur && performance.now()-sl.lastT<1500 || !c.drawn)){ X.paint(c.i,c.cv); c.drawn=!sl.rec&&!!sl.dur||!sl.dur&&!sl.rec; } } },{phase:90,every:6});
@@ -10752,7 +10759,7 @@ EM.dice = (function(){
       if (on.has('pix')){ on.add('pdrift'); S.set('vis.fx.pix',{shape:String(Math.floor(Math.random()*4))}); }
       for (const k of EM.VD.LOOK_KEYS) map(k,on.has(k),R(0,.35),R(.15,.6)); },
     sampler(){ // new playing settings for every shown slot (the clips stay)
-      const modes=['beat','seq','hits','bass','scrub','pads','scan','mhits','order']; let n=0;
+      const modes=EM.VIZ?['beat','seq','hits','bass','scrub']:['beat','seq','hits','bass','scrub','pads','scan','mhits','order']; let n=0;
       for (let i=1;i<=6;i++){ const p='smp.s'+i, c=S.raw(p); if (!c||!c.show) continue; n++;
         S.set(p,Object.assign({},c,{mode:pick(modes), speed:pick([.5,1,1,1,2,-1]), push:R(0,.8), rev:R(0,.5), stut:R(0,.6), len:R(.2,1), pp:coin(.3), pitch:coin(.6)?.5:R(.25,.75), grid:pick([2,3,4]), touch:R(.3,.9), choke:coin(.3), mute:false})); }
       return n; },
@@ -11658,7 +11665,26 @@ EM.tour = (function(){
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
+  if (EM.VIZ){ // the Visualizer: no synth, so its own quick start and no synth in the words of the other tours
+    T.music={name:'Quick start',sub:'Load your track, pick looks, render a video',steps:[
+      {el:'#loadTrack',t:'1 · Your track',b:`<p>Load a song (MP3, WAV, M4A…) or use <em>Live input</em> for a microphone, interface or DJ mixer. Everything on screen listens to it.</p>`},
+      {el:'#playBtn',t:'2 · Play',b:`<p>Press <em>Play</em>${phone?'':' (or Space)'}. The picture cuts on the beat and the effects follow the sound.</p>`},
+      {el:'[data-path="listen.beatSrc"]',t:'Where the beats come from',b:`<p><em>Detected</em> finds the beat in your track; <em>Tap tempo</em> follows your taps (Tap in Perform${phone?'':', or T'}).</p>`},
+      {el:'[data-sec="sources"]',t:'3 · Looks',b:`<p>Add your own pictures and videos (artwork, band footage) or generative looks. The music cuts between everything in the pool. 🎲 brings in a fresh set.</p>`},
+      {el:'[data-sec="perform"] .scenebtns',t:'4 · Scenes',b:`<p>Built-in visual presets and your own scenes, on these buttons and keys <em>1–9</em>. <em>💾 Save everything</em> keeps the looks, the console and your loaded media, so the whole moment comes back.</p>`},
+      {el:'[data-path="vis.size"]',t:'Picture size',b:`<p>Pick the shape before you record: 16:9 for YouTube, 9:16 for Reels, TikTok and Shorts, 1:1 or 4:5 for the feed.</p>`},
+      {el:'.tab[data-tab="sound"]',t:'Sampler',b:`<p>Chop a clip or a song into slices at its hits and let your track play them, picture and sound. Each slot gets its own channel on the console.</p>`},
+      {el:'.tabs',t:'The tabs',b:`<p><em>Visuals</em> the looks and effects, <em>Sampler</em> up to six slots, <em>Mod</em> modulators that move anything, <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
+      {el:'#recVid',t:'5 · Make the video',b:`<p><em>Record video</em> captures what you see and hear, live. Further down, <em>Render video</em> makes a clean, full-quality MP4 of your track frame by frame, ready to post.</p>`},
+      {el:'#stage',t:'That’s it',b:`<p>Made by Electric Mountain, Reality Engineers. The other tours show each part in detail; the <em>Tour</em> button at the top brings this menu back.</p>`}]};
+    const fix=[[/, each synth voice,/g,','],[/the synth's picture, /g,''],[/ \(synth, sampler, mic\)/g,' (track, sampler, mic)'],[/, the synth's notes and drums\)/g,', kick, hats and tone taken from your track)'],
+      [/ Put it back in the pool and the synth samples itself\./g,' Put it back in the pool and the rig samples itself.'],[/<em>Picture<\/em> modes let the synth's eyes play them[^<]*\./g,''],
+      [/the track, the synth \(if it is running\), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation/g,'the track, the sampler and console automation'],
+      [/, sound and picture/g,''],[/sound and picture/g,'the picture and the mix']];
+    for (const k in T) for (const st of T[k].steps) for (const [a,b] of fix) st.b=st.b.replace(a,b);
+  }
   const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  if (EM.VIZ) PER.rig=['music','sampler','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','console','char','mixer','record'];
   const tours=()=>{ const L=PER.rig.map(k=>T[k]).filter(Boolean); return [L[0],...L.slice(1).sort((a,b)=>a.name.localeCompare(b.name))]; };
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
   let spot, card, cur=null, idx=0, raf=0, target=null, list=[];
@@ -11742,9 +11768,11 @@ EM.perf = (function(){
 EM.app = (function(){
   const {h,slider,select,toggle,button,section,row,grid,toast,filePick}=EM.ui, S=EM.state;
   // One rig: every tab is always there. Old ?view= links just open the matching tab.
-  const TABS=['loop','sound','visuals','mod','mix'];
+  // The Visualizer build (EM.VIZ, build.py --viz) is the same rig without the sound synthesis: no Loop tab, and the Sound tab holds only the Sampler.
+  const VIZ=!!EM.VIZ, NAME=VIZ?'Visualizer':'Feedback Synth';
+  const TABS=VIZ?['visuals','sound','mod','mix']:['loop','sound','visuals','mod','mix'];
   const VIEWTAB={feedback:'loop',audio:'sound',video:'visuals',mixing:'mix'};
-  const TABN={loop:'Loop',sound:'Sound',visuals:'Visuals',mod:'Mod',mix:'Mix'};
+  const TABN={loop:'Loop',sound:VIZ?'Sampler':'Sound',visuals:'Visuals',mod:'Mod',mix:'Mix'};
   S.define('ui.type','jupiter',{scene:false,label:'Panel lettering',options:{jupiter:'Jupiter (heavy badge, wide caps)',ob:'OB (outlined badge, wide sans)',vocoder:'Vocoder (rounded 70s)',rhythm:'Rhythm (bold drum-machine)',plain:'Plain (condensed only)'}});
   const setType=v=>{ document.documentElement.dataset.type=v||'jupiter'; }; setType(S.get('ui.type')); S.on('ui.type',setType);
   S.define('ui.tab','visuals',{scene:false}); S.define('ui.tabs',{},{scene:false}); // last tab in each view S.define('ui.hidden',false,{scene:false,save:false});
@@ -11803,22 +11831,22 @@ EM.app = (function(){
   function layout(){
     const tabs=h('div',{class:'tabs',role:'tablist'}), panes={};
     for (const k in TABN){ panes[k]=h('div',{class:'pane',id:'tab-'+k,role:'tabpanel','data-tab':k}); }
-    const panel=h('aside',{id:'panel'}, h('h1',{},'Electric Mountain ',h('span',{id:'viewName'},'Feedback Synth')), h('div',{id:'top'}), tabs, ...Object.values(panes));
+    const panel=h('aside',{id:'panel'}, h('h1',{},'Electric Mountain ',h('span',{id:'viewName'},NAME)), h('div',{id:'top'}), tabs, ...Object.values(panes));
     const stage=h('main',{id:'stage'}, h('canvas',{id:'out',width:1280,height:720}), h('div',{id:'hud'}), h('button',{id:'showPanel',onclick:()=>S.set('ui.hidden',false),'aria-label':'Show panel'},'☰'));
     document.body.append(panel, stage);
     S.on('ui.hidden',v=>document.body.classList.toggle('nopanel',!!v));
-    function setView(v){ setTab(VIEWTAB[v]||'loop'); } // old links and tests
-    function init(){ document.title='Electric Mountain Feedback Synth'; tabs.replaceChildren(...TABS.map(k=>h('button',{role:'tab',class:'tab','data-tab':k,onclick:()=>setTab(k)},TABN[k])));
+    function setView(v){ const t=VIEWTAB[v]; setTab(TABS.includes(t)?t:TABS[0]); } // old links and tests
+    function init(){ document.title='Electric Mountain '+NAME; document.body.classList.toggle('viz',VIZ); tabs.replaceChildren(...TABS.map(k=>h('button',{role:'tab',class:'tab','data-tab':k,onclick:()=>setTab(k)},TABN[k])));
       if (EM.uiSampler) EM.uiSampler.mountFor('feedback', panes);
-      const last=S.get('ui.tab'); setTab(startTab||(TABS.includes(last)?last:'loop')); EM.scenes.refresh();
+      const last=S.get('ui.tab'); setTab((TABS.includes(startTab)&&startTab)||(TABS.includes(last)?last:TABS[0])); EM.scenes.refresh();
       if (Q.has('view')||Q.has('tab')) history.replaceState(null,'',location.pathname); }
     function setTab(k){ S.set('ui.tab',k); for (const p in panes) panes[p].hidden=p!==k; tabs.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===k?'true':'false')); EM.output.fit(); }
     EM.app.setView=setView; EM.app.setTab=setTab; EM.app.initTabs=init;
     return {panes, top:panel.querySelector('#top')};
   }
   function keys(){ addEventListener('keydown',e=>{ if (e.target.closest('input,textarea,select')||e.metaKey||e.ctrlKey) return; const k=e.key.toLowerCase();
-    if (k===' '){ e.preventDefault(); if (EM.synth) EM.synth.go(); else EM.track.playing?EM.track.pause():EM.track.play(); }
-    else if (k==='c' && EM.AS) EM.AS.useCam();
+    if (k===' '){ e.preventDefault(); if (EM.synth&&!VIZ) EM.synth.go(); else if (!EM.track.file) document.getElementById('loadTrack').click(); else EM.track.playing?EM.track.pause():EM.track.play(); }
+    else if (k==='c' && EM.AS && !VIZ) EM.AS.useCam();
     else if (/^[1-9]$/.test(k)){ const s=EM.scenes.quick()[+k-1]; if (s) EM.scenes.recall(s.name); }
     else if (k==='t') EM.clock.tap(); else if (k==='n') EM.editor.cut('main'); else if (k==='o') EM.editor.cut('ovl');
     else if (k==='b') S.set('vis.flashHeld',true); else if (k==='l') S.set('track.loop',!S.get('track.loop'));
@@ -11829,11 +11857,33 @@ EM.app = (function(){
 
   // R randomizes the tab you're on; Shift+R (or the Loop tab) randomizes everything
   function randomTab(t){
+    if (VIZ){ // no synth: the sampler, picture, console and modulation take part
+      if (t==='sound'){ EM.dice.sampler(); return; }
+      if (!['visuals','mix','mod'].includes(t)){ randomTab('visuals'); if (Math.random()<.5) randomTab('mod'); if (Math.random()<.5) EM.dice.console(); if (Math.random()<.4) EM.dice.vmix(); EM.dice.sampler(); return; } }
     if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (S.get('pv.on')||Math.random()<.15)) EM.pv.randomize(); if (EM.bw && (S.get('bw.on')||Math.random()<.1)) EM.bw.randomize(); if (EM.poly && (S.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); if (EM.morph && (S.get('morph.on')||Math.random()<.3)) EM.morph.randomize(); }
     else if (EM.synth) EM.synth.random(); else EM.scenes.randomizeVisuals();
+  }
+  /* The Visualizer: the synth stays loaded (the sampler, the picture analysis and old scenes lean on it) but never plays.
+     Its voices and players are held off, the Sound tab shows only the Sampler, and the synth's signals (kick, hats, notes…)
+     are worked out from the track instead, so mappings and randomizers that pick them still follow the music. */
+  function vizSetup(L){
+    const pane=L.panes.sound, m=pane.querySelector('#smpMount'); if (m) pane.prepend(m);
+    pane.prepend(h('p',{class:'sub vizhead'},'Up to six sampler slots. Load a clip, a song or record the rig; each slot is sliced at its hits and played by your track. Its sound has its own channel on the Mix tab.'));
+    const p=Object.assign({}, S.get('synth.p')); p.look=1; p.ovl=false; S.set('synth.p',p);
+    if (['synth','both'].includes(S.get('listen.src'))) S.set('listen.src','track');
+    if (S.get('listen.beatSrc')==='synth') S.set('listen.beatSrc','detect');
+    delete S.meta('listen.beatSrc').options.synth; S.meta('listen.src').options={track:'Track / live input'}; S.set('listen.src','track');
+    const hold=new Set([...EM.hush.PATHS,'dist.on','move.on','kit.on']);
+    for (const path of hold) if (S.meta(path)){ if (S.get(path)) S.set(path,false); S.on(path,v=>{ if (v) setTimeout(()=>S.set(path,false),0); }); }
+    const as=EM.AS; if (as && as.startStop){ const ss=as.startStop; as.startStop=async()=>{ if (as.isRunning()) return ss(); }; }
+    EM.synth.go=async()=>{ const t=EM.track; await EM.audio.init(); await EM.audio.resume(); if (!t.file) return; t.playing?t.pause():await t.play(); };
+    EM.synth.random=()=>randomTab('all');
+    delete EM.GEN.GENS['Synth picture'];
+    EM.loop.add('viz-signals',()=>{ const off=EM.offline&&EM.offline.on, A=off?EM.offline.A:EM.analysis.A; if (!A) return;
+      A.sKick=A.beat; A.sSnare=A.onset*Math.min(1,A.mid*1.6); A.sHat=A.onset*Math.min(1,A.high*1.6); A.sNote=A.centroid; A.sChord=A.mid; A.sScan=A.lfoSlow; },{phase:12.5});
   }
   async function boot(){
     // Safe start: if the last start never finished (saved settings froze or broke it), set those settings aside and start fresh.
@@ -11859,16 +11909,20 @@ EM.app = (function(){
     const wake=async()=>{ await EM.audio.init(); EM.analysis.start(); EM.audio.strip('track',{label:'Track'}); EM.audio.strip('mic',{label:'Mic',toSpeakers:false}); await EM.audio.resume(); EM.audio.applyAll(); if (EM.uiMix.render) EM.uiMix.render(); };
     addEventListener('pointerdown',()=>wake(),{once:true}); addEventListener('keydown',()=>wake(),{once:true});
     const firstRun=!EM.store.get('em2-settings');
+    if (VIZ){ const add=EM.scenes.addBuiltin; EM.scenes.addBuiltin=(n,fn,o={})=>{ if (o.group==='Visual presets') add(n,fn,o); }; } // no linked, sound or tape scenes
     EM.synthLoop.init(L); // Sound + Loop tabs, linked scenes (first in the feedback view)
     for (const n of Object.keys(EM.VD.PRESETS)) EM.scenes.addBuiltin(n, ()=>EM.scenes.applyVisualPreset(n), {group:'Visual presets'});
     for (const n of Object.keys(EM.AS.PRESETS)) EM.scenes.addBuiltin(n, ()=>EM.AS.applyState(EM.AS.PRESETS[n]), {group:'Sound presets'});
     EM.tapeScenes();
     EM.scenes.restore(); const imported=EM.scenes.importOld();
-    if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
+    if (firstRun && VIZ){ S.set('vis.genPool',['Oscillons','Harmonic dots']); const v=Object.keys(EM.VD.PRESETS); if (v.includes('Pulse')) EM.scenes.applyVisualPreset('Pulse'); }
+    else if (firstRun){ S.set('vis.genPool',['Synth picture','Oscillons','Harmonic dots']); EM.synthLoop.applyLinked(EM.synthLoop.LBUILT[0]); }
+    if (VIZ) S.set('vis.genPool',S.get('vis.genPool').filter(n=>n!=='Synth picture'));
+    if (VIZ) vizSetup(L);
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
     try {
-    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiFractal.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiFractal.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); if (!VIZ) EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); if (!VIZ) EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     } catch(e){ console.error('[boot]',e); offerFresh(); }
     try { keys(); } catch(e){ console.error(e); } EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
