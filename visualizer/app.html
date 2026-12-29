@@ -384,6 +384,10 @@ body.viz label:has(> [data-path="listen.src"]), body.viz .ctl:has([data-path="li
 .clkled{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff5f3a;box-shadow:0 0 6px #ff5f3a;vertical-align:middle;margin-right:4px}
 .clkinfo{font:12px var(--f-mono,monospace);letter-spacing:0;text-transform:none;opacity:.8;margin-left:6px}
 .clkwho{display:block;margin-top:4px;opacity:.75;font-size:11px}
+.clkstates{margin-top:10px}.clkslots{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0}
+.clkslot{font-size:12px;padding:6px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clkslot.on{background:#ff5f3a;color:#111;box-shadow:0 0 8px #ff5f3a}.clkslot.pend{animation:clkpend 1s steps(2) infinite}
+@keyframes clkpend{50%{background:#ff5f3a80}}
 </style></head>
 <body>
 <script>
@@ -829,6 +833,17 @@ EM.clocks = (function(){
     D('mul',START[i][0],{min:1,max:16,step:1,label:'Clock '+(i+1)+' ×'}); D('div',START[i][1],{min:1,max:16,step:1,label:'Clock '+(i+1)+' ÷'});
     D('ph',0,{min:0,max:.99,step:.01,label:'Clock '+(i+1)+' phase shift'}); D('mute',false,{label:'Mute'}); });
   const g=(k,p)=>S.get('clk.'+k+'.'+p);
+  /* Stored states: 8 slots, each all six clocks' ratio, phase and mute. Recall lands on the next beat or bar (or at once),
+     by hand, by a signal (picks a slot from 0–1), by MIDI learn / the Combinator / Chaos Conductor on the slot buttons. */
+  const ST=(name,a)=>({name,c:a.map(([m,d,ph,mu])=>({mul:m,div:d,ph:ph||0,mute:!!mu}))});
+  const BUILT=[ST('Straight',[[1,1],[2,1],[3,2],[1,2],[4,3],[3,4]]), ST('Double time',[[2,1],[4,1],[3,1],[1,1],[8,3],[3,2]]),
+    ST('Triplets',[[3,2],[3,1],[3,4],[3,2,.5],[6,1],[1,1]]), ST('Polyrhythm',[[1,1],[5,4],[3,2],[7,4],[4,3],[5,3]]),
+    ST('Half time',[[1,2],[1,1],[3,4],[1,4],[2,3],[3,8]]), ST('Drift',[[1,1],[7,8],[9,8],[15,16],[5,8],[17,16]]),
+    ST('Sparse',[[1,1],[2,1,0,1],[1,2],[1,4,.5],[3,2,0,1],[1,1,.5,1]]), ST('Scatter',[[4,1],[5,3],[11,8],[2,3,.25],[13,8],[7,3,.5]])];
+  S.define('clk.states',BUILT,{label:'Clock states'}); S.define('clk.slot',1,{min:1,max:8,step:1,label:'Clock state'});
+  S.define('clk.at','beat',{label:'Switch on',options:{now:'At once',beat:'The next beat',bar:'The next bar (4 beats)'}});
+  S.define('clk.src','none',{label:'Signal picks the state'});
+  let pend=0, lastSig=0;
   let B=0, B0=-1e-9, save=null;   // shared beat position now and one frame ago
   const beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000;
   const is=v=>typeof v==='string'&&/^clk[1-6]$/.test(v);
@@ -843,10 +858,25 @@ EM.clocks = (function(){
     B0=B; B+=dt/Math.max(.05,beatS());
     const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A);
     for (const k of IDS){ const t=ticks(k); led[k]=t?1:led[k]*Math.exp(-dt/.08); if (A) A[k]=g(k,'mute')?0:(phase(k)<.5?1:0); }
+    // a state switch waiting for its beat or bar; a signal picking a slot
+    const sg=S.get('clk.src'); if (sg&&sg!=='none'&&A){ const n=1+Math.min(7,Math.floor((+A[sg]||0)*8)); if (n!==lastSig){ lastSig=n; if (n!==S.get('clk.slot')||pend) recall(n); } }
+    if (pend){ const at=S.get('clk.at'); if (at==='now'||(at==='bar'?every(4):every(1))){ apply(pend); pend=0; } }
     // the picture's cuts on a clock
     if (EM.editor) for (const [p,l] of [['vis.cutMain','main'],['vis.cutOvl','ovl']]){ const m=S.get(p); if (is(m)&&ticks(m)) EM.editor.cut(l); }
   }
   EM.loop.add('clocks', step, {phase:12});
+  function snap(){ return IDS.map(k=>({mul:+g(k,'mul'),div:+g(k,'div'),ph:+g(k,'ph'),mute:!!g(k,'mute')})); }
+  function apply(n){ const st=(S.get('clk.states')||[])[n-1]; if (!st) return; st.c.forEach((c,i)=>{ const k=IDS[i]; for (const p of ['mul','div','ph','mute']) if (S.get('clk.'+k+'.'+p)!==c[p]) S.set('clk.'+k+'.'+p,c[p],'state'); }); S.set('clk.slot',n,'state'); }
+  function recall(n){ n=Math.max(1,Math.min(8,n|0)); if (S.get('clk.at')==='now'){ apply(n); pend=0; } else pend=n; }
+  function store(n){ n=n||S.get('clk.slot'); const L=JSON.parse(JSON.stringify(S.get('clk.states')||BUILT)); L[n-1]={name:(L[n-1]&&L[n-1].name)||('State '+n),c:snap()}; S.set('clk.states',L); S.set('clk.slot',n); }
+  function rename(n,name){ const L=JSON.parse(JSON.stringify(S.get('clk.states'))); if (L[n-1]){ L[n-1].name=name; S.set('clk.states',L); } }
+  /* 🎲 for the states: eight new ones grown from the clocks as they are, and sometimes a slow signal stepping through them */
+  function randomStates(){ const base=snap(), L=[];
+    for (let n=0;n<8;n++){ const c=base.map((b,i)=>{ if (n===0) return b; if (Math.random()<.45) return b; const r=pick(RAT); return {mul:r[0],div:r[1],ph:Math.random()<.75?0:pick([.25,.5,.75]),mute:i>0&&Math.random()<.15}; });
+      L.push({name:pick(['Verse','Chorus','Lift','Break','Drop','Bridge','Outro','Intro','Swarm','Float','Stutter','Lurch'])+' '+(n+1),c}); }
+    S.set('clk.states',L); S.set('clk.slot',1);
+    if (Math.random()<.5) S.set('clk.src',pick(['m2','m3','rand','sChord','b1'])); else S.set('clk.src','none');
+    S.set('clk.at',pick(['beat','bar','bar'])); }
   /* back to bar 1: everything on a clock lands on the downbeat together */
   function reset(){ B=0; B0=-1e-9; }
   if (EM.audio&&EM.audio.offlineHook) EM.audio.offlineHook({ enter(){ save={B,B0}; reset(); }, exit(){ if (save){ B=save.B; B0=save.B0; save=null; } } });
@@ -864,11 +894,12 @@ EM.clocks = (function(){
     if (on('gp.ns.on')) for (const s of ['a','b','c']) if (coin(.5)){ S.set('gp.ns.r'+s,ids()); moved++; }
     if (on('pl.echo.on')&&coin(.4)){ S.set('pl.echo.time',ids()); moved++; }
     if (coin(.25)){ S.set('vis.cutOvl',ids()); moved++; }
+    if (Math.random()<.3) randomStates();
     // nothing playing on a clock yet: bring in a sequencer that runs on one
     if (!moved&&EM.cart){ const q=EM.cart.seqs.find(q=>S.get(q.P('on'))&&S.get(q.P('show')))||EM.cart.seqs[0]; if (!S.get(q.P('on'))) q.randomize(); S.set(q.P('xclk'),pick(IDS.slice(1))); }
   }
   const label=k=>{ const m=+g(k,'mul'), d=+g(k,'div'); return m===d?'1:1':m+':'+d; };
-  return { N, IDS, OPTS, is, ticks, every, beats, periodS, bpm, phase, reset, randomize, label, led, get pos(){ return B; } };
+  return { N, IDS, OPTS, BUILT, recall, store, rename, randomStates, get pending(){ return pend; }, is, ticks, every, beats, periodS, bpm, phase, reset, randomize, label, led, get pos(){ return B; } };
 })();
 
 /* ---- audio/analysis.js ---- */
@@ -6404,7 +6435,7 @@ EM.fe = (function(){
   function randomMove(){ for (let i=0;i<30;i++){ const m=randomMove1(); if (m&&m.k&&!skipped(m)) return m; } return randomMove1(); }
   function randomMove1(){ const t=pick(['press','press','press','set','set','on','off','tog','scene']);
     if (t==='scene'){ const s=scenes(); return {t, k:pick(s)[0]}; }
-    if (t==='press'){ const b=buttons().filter(([k])=>!/^smp-rig|^scene-|^random-both$|^random-modlinks$|^rack-flip$/.test(k)); return {t, k:pick(b)[0]}; }   // nothing that records or rewires the whole rig
+    if (t==='press'){ const b=buttons().filter(([k])=>!/^smp-rig|^scene-|^random-both$|^random-modlinks$|^rack-flip$|^clk-(rename|store)$/.test(k)); return {t, k:pick(b)[0]}; }   // nothing that records or rewires the whole rig
     if (t==='set'){ const s=sliders(), [k,,mn,mx,st]=pick(s); const v=mn+(mx-mn)*Math.random(); return {t, k, v:+(Math.round(v/st)*st).toFixed(4), glide:Math.random()<.6}; }
     return {t, k:pick(devices())[0]}; }
   function randomStep(i){ const st={len:pick(['1','2','2','4','4','8']), prob:Math.random()<.8?1:R(.5,.95), moves:Array.from({length:1+Math.floor(Math.random()*4)},randomMove)}; if (i!=null) put(i,st); return st; }
@@ -10381,8 +10412,8 @@ EM.uiGran = (function(){
    main tempo, each with × and ÷, a phase shift, a mute and a light that blinks on every tick. Also shows which
    players and sequencers follow each clock. */
 EM.uiClocks = (function(){
-  const {h,slider,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.clocks, P=(k,p)=>'clk.'+k+'.'+p;
-  const leds={}, info={}, who={};
+  const {h,slider,select,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.clocks, P=(k,p)=>'clk.'+k+'.'+p;
+  const leds={}, info={}, who={}; let slots=[];
   // who listens to which clock: so a clock's card can say what it drives
   function users(){ const U=Object.fromEntries(C.IDS.map(k=>[k,[]])), add=(v,t)=>{ if (U[v]) U[v].push(t); };
     for (let i=1;i<=4;i++) if (S.get('seq.s'+i+'.show')){ add(S.get('seq.s'+i+'.xclk'),'Seq '+i+(S.get('seq.s'+i+'.mode')==='xy'?' X':'')); if (S.get('seq.s'+i+'.mode')==='xy') add(S.get('seq.s'+i+'.yclk'),'Seq '+i+' Y'); }
@@ -10391,10 +10422,23 @@ EM.uiClocks = (function(){
     for (let i=1;i<=6;i++){ const c=S.get('smp.s'+i); if (c&&c.show) add(c.clk,'Sampler '+i); }
     add(S.get('vis.cutMain'),'Main cuts'); add(S.get('vis.cutOvl'),'Overlay cuts');
     return U; }
-  function draw(){ const U=users();
+  function drawSlots(){ const L=S.get('clk.states')||[], cur=S.get('clk.slot'), pe=C.pending;
+    slots.forEach((b,i)=>{ const st=L[i], t=(i+1)+' · '+(st?st.name:'empty'); if (b.textContent!==t) b.textContent=t;
+      b.classList.toggle('on',cur===i+1&&!pe); b.classList.toggle('pend',pe===i+1); }); }
+  function draw(){ const U=users(); drawSlots();
     for (const k of C.IDS){ if (!leds[k]||!leds[k].isConnected) return; const on=!S.get(P(k,'mute')); leds[k].style.opacity=on?(.25+.75*C.led[k]).toFixed(2):'.12';
       const t=C.label(k)+' · '+Math.round(C.bpm(k))+' bpm'; if (info[k].textContent!==t) info[k].textContent=t;
       const w=U[k].length?'Drives: '+U[k].join(', '):'Not used yet: pick Clock '+k.slice(3)+' in a clock or rate menu'; if (who[k].textContent!==w) who[k].textContent=w; } }
+  /* stored states: a row of 8 slot buttons (MIDI-learnable, Chaos Conductor can press them) */
+  function states(){
+    slots=Array.from({length:8},(_,i)=>button(String(i+1),()=>C.recall(i+1),{learn:'clk-state-'+(i+1),class:'clkslot',title:'Switch all six clocks to this state'}));
+    return h('div',{class:'spunit clkstates','data-unit':'clk-states'}, h('h3',{},'Stored states'),
+      h('p',{class:'sub'},'Each slot holds all six clocks. Tap one and every clock changes together on the next beat or bar, so the whole rig changes feel at once. Set the clocks how you like, pick a slot and press Store.'),
+      h('div',{class:'clkslots'},...slots),
+      row(button('💾 Store in the lit slot',()=>C.store(),{learn:'clk-store',title:'Save the six clocks as they are now into the current slot'}),
+        button('✎ Rename',()=>{ const n=S.get('clk.slot'), L=S.get('clk.states')||[], v=prompt('Name for state '+n,(L[n-1]&&L[n-1].name)||''); if (v) C.rename(n,v.slice(0,20)); },{learn:'clk-rename'}),
+        button('🎲',()=>C.randomStates(),{learn:'random-clk-states',class:'dice',title:'Eight new states grown from the clocks as they are, sometimes with a signal stepping through them'})),
+      grid(select('clk.at'), select('clk.src',{options:()=>EM.mod.options({none:'— none (tap the slots) —'})}))); }
   function build(after){
     const cards=C.IDS.map((k,i)=>{ leds[k]=h('i',{class:'clkled'}); info[k]=h('b',{class:'clkinfo'}); who[k]=h('small',{class:'clkwho'});
       return h('div',{class:'spunit','data-unit':'clk-'+(i+1)}, h('h3',{},leds[k],' Clock '+(i+1),' ',info[k]),
@@ -10402,7 +10446,7 @@ EM.uiClocks = (function(){
     const root=section('Clocks',{color:'blu',key:'clk',sub:'Six clocks, each a ratio of the main tempo: × speeds it up, ÷ slows it down, so 3 × and 2 ÷ plays three ticks in the time of two beats. They all count from the same bar, so they never drift apart. Pick Clock 1–6 in any sequencer clock, the Players\' rates, the Note streams or the picture\'s cut menus.'},
       row(button('🎲 Randomize',()=>C.randomize(),{learn:'random-clk',title:'New ratios, and a few of the players and sequencers that are on move onto the clocks'}),
           button('⟲ Back to bar 1',()=>C.reset(),{learn:'clk-reset',title:'Every clock starts again from the downbeat, together'})),
-      h('div',{class:'spunits'},...cards));
+      h('div',{class:'spunits'},...cards), states());
     after.after(root); EM.loop.add('ui-clk', draw, {phase:90, every:3}); return root;
   }
   return { build };
@@ -11750,6 +11794,7 @@ EM.tour = (function(){
       {el:'[data-unit="clk-3"]',t:'Multiply and divide',b:`<p><em>×</em> speeds the clock up and <em>÷</em> slows it down: 3 × and 2 ÷ ticks three times in two beats. 4 × is 16ths, 1 × and 4 ÷ is once a bar, and 7 × with 8 ÷ drifts against the beat and comes back every two bars. The light blinks on every tick and the line under it shows the clock's tempo.</p>`},
       {el:'[data-path="clk.clk3.ph"]',t:'Phase shift',b:`<p>Moves the ticks later, by part of one tick. Two voices on the same clock with different shifts play off each other. <em>Mute</em> stops a clock and everything on it.</p>`},
       {el:'.clkwho',t:'What follows it',b:`<p>Pick <em>Clock 1–6</em> in a sequencer's X or Y clock, the Beat map's <em>Steps on</em>, the arp's <em>Rate</em>, the <em>Note echo</em> time, a Note stream's rate, or the picture's <em>Main</em> or <em>Overlay cuts</em>. Each card lists what it drives. The clocks are also signals on the mod bus, so a modulator or any slider can follow them.</p>`},
+      {el:'[data-unit="clk-states"]',t:'Stored states',b:`<p>Eight slots, each holding all six clocks at once. Tap a slot and every clock changes together on the next beat or bar (<em>Switch on</em>), so the whole rig changes feel in one move: straight verse, triplet chorus, half-time break. Set the clocks, pick a slot and press <em>Store</em>. <em>Signal picks the state</em> lets a modulator, a Combinator button or any signal choose the slot, the slot buttons can be MIDI-learned, and Chaos Conductor can press them. The 🎲 grows eight new states from the clocks as they are.</p>`},
       {el:'[data-learn="random-clk"]',t:'Randomize',b:`<p>New ratios, mostly musical with the odd strange one, and a few of the sequencers and players that are on move onto the clocks. <em>Back to bar 1</em> restarts every clock on the downbeat together.</p>`}]},
     cart:{name:'Cartesian sequencers',sub:'4×4 grids that walk, bounce or follow signals, up to four',steps:[
       {el:'[data-sec="cart"]',t:'Cartesian sequencers',b:`<p>Sixteen steps on a 4×4 grid, each a note in the synth's key, a gate, a mod value and a drum set. Up to four run at once: <em>+ Add a sequencer</em>.</p>`},
