@@ -7860,10 +7860,11 @@ EM.sampler = (function(){
   const COARSE=matchMedia('(pointer:coarse)').matches||/iPhone|iPad|iPod|Android|CriOS|FxiOS/i.test(navigator.userAgent);
   const LONG=COARSE?320:432, VMAX=COARSE?8:12, AMAX=60;
   const DEF={show:false, mute:false, out:'both', vol:1, bright:1, sens:.5, max:16, cuts:'hits', mode:'beat', speed:1, push:.3, rev:.15, stut:.2, len:1, pp:false,
-    cam:COARSE?'environment':'user', pitch:.5, grid:4, touch:.55, quant:true, choke:false};
-  const MODES={ music:{beat:'Beats, random slice', seq:'Beats, in order', hits:'Every hit', bass:'Bass picks the slice', scrub:'Loudness scrubs through'},
+    cam:COARSE?'environment':'user', pitch:.5, grid:4, touch:.55, quant:true, choke:false, keep:false, semi:0, fit:'off', clk:'beat'};
+  const MODES={ music:{beat:'Beats, random slice', seq:'Beats, in order', hits:'Every hit', bass:'Bass picks the slice', scrub:'Loudness scrubs through', loop:'Whole loop, locked to the beat'},
     picture:{pads:'Motion pads (grid)', scan:'Scan line (bright spots)', mhits:'Movement hits (where)', order:'In order, movement stutters'} };
   const isPic=m=>m in MODES.picture;
+  const FIT={off:'Off', auto:'Auto (nearest length)', 2:'2 beats', 4:'1 bar', 8:'2 bars', 16:'4 bars', 32:'8 bars'};
   for (let i=0;i<N;i++) S.define('smp.s'+(i+1), Object.assign({},DEF,{show:i===0}), {label:'Sampler '+(i+1)});
   if (EM.VIZ) MODES.picture={}; // the Visualizer has no synth to play them
   const cfg=i=>{ const c=Object.assign({},DEF,S.get('smp.s'+(i+1))); if (EM.VIZ && !(c.mode in MODES.music)) c.mode='hits'; return c; };
@@ -7930,6 +7931,61 @@ async function decodeMp4(ctx, ab, maxSec){
   throw new Error('no sound track');
 }
 
+  /* ---- time stretch (pitch kept): WSOLA, made ahead of time in a worker, so playing a stretched slot costs no more than a plain one ----
+     Each slot keeps one stretched copy of its sound (and its reverse). k = how much longer the copy is than the clip.
+     While a new copy is being made the old one keeps playing, rate-corrected so the timing is already right. */
+  function wsola(chs,sr,k){
+    const n=chs[0].length, W=Math.max(256,Math.round(sr*.046/2)*2), Hs=W/2, Ha=Hs/k, tol=Math.round(sr*.012), D=8;
+    const outN=Math.max(1,Math.round(n*k)), out=chs.map(()=>new Float32Array(outN+W)), ws=new Float32Array(outN+W), win=new Float32Array(W);
+    for (let i=0;i<W;i++) win[i]=.5-.5*Math.cos(2*Math.PI*i/W);
+    const m=Math.floor(n/D), mono=new Float32Array(m), C=chs.length;
+    for (let j=0;j<m;j++){ let v=0; for (let c=0;c<C;c++){ const a=chs[c]; for (let q=0;q<D;q++) v+=a[j*D+q]; } mono[j]=v; }
+    const L=Math.floor(Hs/D), T=Math.floor(tol/D), a0=chs[0];
+    let prev=0;
+    for (let f=0; f*Hs<outN; f++){
+      const nom=Math.round(f*Ha); let pos=nom;
+      if (f>0){ const tgt=prev+Hs;   // where the last piece would naturally carry on: find the spot near nom that lines up with it
+        if (tgt+W<n){ const t0=Math.floor(tgt/D), n0=Math.floor(nom/D); let best=-1e30, bd=0;
+          for (let d=-T; d<=T; d++){ const c0=n0+d; if (c0<0||c0+L>=m) continue; let xy=0, yy=1e-9; for (let q=0;q<L;q++){ const y=mono[c0+q]; xy+=y*mono[t0+q]; yy+=y*y; } const sc=xy/Math.sqrt(yy); if (sc>best){ best=sc; bd=d; } }
+          pos=(n0+bd)*D; let b2=-1e30, rp=pos;
+          for (let d=-D; d<=D; d++){ const p=pos+d; if (p<0||p+Hs>=n) continue; let xy=0, yy=1e-9; for (let q=0;q<Hs;q+=3){ const y=a0[p+q]; xy+=y*a0[tgt+q]; yy+=y*y; } const sc=xy/Math.sqrt(yy); if (sc>b2){ b2=sc; rp=p; } }
+          pos=rp; } }
+      pos=Math.max(0,Math.min(n-1,pos)); const o=f*Hs;
+      for (let i=0;i<W;i++){ const p=pos+i; if (p>=n) break; const w=win[i]; ws[o+i]+=w; for (let c=0;c<C;c++) out[c][o+i]+=chs[c][p]*w; }
+      prev=pos; }
+    return out.map(b=>{ const r=new Float32Array(outN); for (let i=0;i<outN;i++) r[i]=ws[i]>1e-3?b[i]/ws[i]:0; return r; });
+  }
+  let SW=null; const sjobs=[]; let sbusy=false;
+  function stretchRun(chs,sr,k){ return new Promise(res=>{
+    const inline=()=>setTimeout(()=>res(wsola(chs,sr,k)),0);
+    if (SW===null){ try{ SW=new Worker(URL.createObjectURL(new Blob([wsola.toString()+';onmessage=e=>{const d=e.data,o=wsola(d.chs,d.sr,d.k);postMessage(o,o.map(a=>a.buffer));};'],{type:'application/javascript'}))); }catch(e){ SW=false; } }
+    if (!SW) return inline();
+    SW.onmessage=e=>res(e.data); SW.onerror=e=>{ e.preventDefault&&e.preventDefault(); SW=false; inline(); };
+    SW.postMessage({chs:chs.map(a=>a.slice()),sr,k}); }); }
+  async function pump(){ if (sbusy||!sjobs.length) return; const sl=sjobs.shift(), w=sl.want; if (!w||w.src!==sl.buf) return pump();
+    sbusy=true;
+    try{ const src=w.src, ch=src.numberOfChannels, out=await stretchRun(Array.from({length:ch},(_,c)=>src.getChannelData(c)),src.sampleRate,w.k);
+      if (sl.buf===src){ const n=out[0].length, b=new AudioBuffer({length:n,numberOfChannels:ch,sampleRate:src.sampleRate}), r=new AudioBuffer({length:n,numberOfChannels:ch,sampleRate:src.sampleRate});
+        for (let c=0;c<ch;c++){ const d=out[c], e=r.getChannelData(c); b.getChannelData(c).set(d); for (let i=0;i<n;i++) e[n-1-i]=d[i]; }
+        sl.st={k:w.k, src, b, r}; } }
+    catch(e){ console.warn('stretch',e); }
+    sbusy=false; pump(); }
+  function want(sl,k){ const w=sl.want; if (w&&w.src===sl.buf&&Math.abs(w.k/k-1)<.015) return; sl.want={k,src:sl.buf}; if (!sjobs.includes(sl)) sjobs.push(sl); pump(); }
+  // the sound to play for stretch k: {b, r, k} where k is the copy's real stretch (1 = the clip itself)
+  function bufFor(sl,k){ if (Math.abs(k-1)<.01) return {b:sl.buf, r:sl.rev, k:1};
+    const s=sl.st, ok=s&&s.src===sl.buf; if (!ok||Math.abs(s.k/k-1)>=.015) want(sl,k);
+    return ok?s:{b:sl.buf, r:sl.rev, k:1}; }
+  // how many beats the whole clip should last when it is fitted to the tempo (0 = not fitted)
+  const clkOf=c=>EM.clocks&&EM.clocks.is(c.clk)?c.clk:null;
+  const beatS=c=>{ const k=clkOf(c); return k?EM.clocks.periodS(k):EM.clock.beatMs()/1000; };
+  function fitBeats(sl,c){ if (!sl.dur||isPic(c.mode)) return 0; const f=c.fit||'off'; if (f==='off'&&c.mode!=='loop') return 0;
+    if (f!=='off'&&f!=='auto') return +f; const bs=beatS(c); return Math.max(1,Math.min(64,Math.pow(2,Math.round(Math.log2(Math.max(.25,sl.dur/bs)))))); }
+  /* T = how fast the slot moves through its clip (1 = as recorded), k = stretch of the sound copy to play.
+     Tape (Keep pitch off): speed and pitch move together. Keep pitch: T sets the timing, Pitch/semitones the pitch. */
+  function plan(sl,c){ const pic=isPic(c.mode), nb=fitBeats(sl,c), Pr=pic?Math.pow(2,(c.pitch-.5)*2):Math.pow(2,(+c.semi||0)/12);
+    let T=nb?sl.dur/(nb*beatS(c)):pic?1:(Math.abs(c.speed)||1);
+    if (!c.keep) return {T:Math.max(.125,Math.min(8,pic?T*Pr:T)), k:1, nb};
+    T=Math.max(.125,Math.min(8,T)); return {T, k:Math.max(.2,Math.min(5,Pr/T)), nb}; }
   /* ---- content ---- */
   function reset(sl,sw,sh){ const k=LONG/Math.max(sw,sh,1); sl.w=Math.max(2,Math.round(sw*k)); sl.h=Math.max(2,Math.round(sh*k)); sl.frames=[]; sl.diffs=[]; sl.prevL=null; sl.on=[0]; sl.P.idx=-1; }
   function grab(sl,src,mirror){
@@ -7940,7 +7996,7 @@ async function decodeMp4(ctx, ab, maxSec){
     sl.prevL=L; sl.frames.push(c); sl.diffs.push(df/336); return c;
   }
   function setSound(sl,buf,maxSec){
-    if (!buf){ sl.buf=sl.rev=sl.onset=null; sl.silent=true; return; }
+    sl.st=null; sl.want=null; if (!buf){ sl.buf=sl.rev=sl.onset=null; sl.silent=true; return; }
     const sr=buf.sampleRate, ch=Math.min(2,buf.numberOfChannels), n=Math.min(buf.length,Math.round(maxSec*sr));
     const b=new AudioBuffer({length:n,numberOfChannels:ch,sampleRate:sr}), r=new AudioBuffer({length:n,numberOfChannels:ch,sampleRate:sr});
     for (let c=0;c<ch;c++){ const s=buf.getChannelData(c), d=b.getChannelData(c), e=r.getChannelData(c); for (let i=0;i<n;i++){ d[i]=s[i]; e[n-1-i]=s[i]; } }
@@ -8074,7 +8130,7 @@ async function decodeMp4(ctx, ab, maxSec){
     ev.dispatchEvent(new Event('pool'));
   }
   function finish(i){ const c=cfg(i); if (!c.show) put(i,{show:true}); slice(i); place(i,true); }
-  function clear(i){ const sl=SL[i]; sl.mid=null; if (sl.rec) recStop(i); stopVoice(sl); sl.frames=[]; sl.diffs=[]; sl.buf=sl.rev=sl.onset=null; sl.dur=0; sl.on=[0]; sl.name=''; sl.P.idx=-1;
+  function clear(i){ const sl=SL[i]; sl.mid=null; if (sl.rec) recStop(i); stopVoice(sl); sl.frames=[]; sl.diffs=[]; sl.buf=sl.rev=sl.onset=null; sl.st=sl.want=null; sl.dur=0; sl.on=[0]; sl.name=''; sl.P.idx=-1;
     place(i,false); say(sl,''); }
   /* ---- sound ---- */
   function out(sl){ const A=EM.audio; if (!A.ctx) return null;
@@ -8089,26 +8145,27 @@ async function decodeMp4(ctx, ab, maxSec){
   // music modes: the slice plays at Speed (backwards, stutter loops) from now
   function soundMusic(sl){
     const c=cfg(sl.i), P=sl.P; if (!audible(sl,c)) return; const ctx=EM.audio.ctx, A=Anow();
-    const ct=ctx.currentTime, D=sl.buf.duration, sp=Math.abs(c.speed*(1+c.push*(A.level||0)*2.5))||1, rate=Math.max(.25,Math.min(4,sp)), back=P.dir*Math.sign(c.speed||1)<0;
+    const ct=ctx.currentTime, D=sl.buf.duration, pl=plan(sl,c), B=bufFor(sl,pl.k), kb=B.k, pf=1+c.push*(A.level||0)*2.5;
+    const rate=Math.max(.0625,Math.min(16,kb*pl.T*pf)), back=P.dir*Math.sign(c.speed||1)<0, lp=c.mode==='loop';
     stopVoice(sl,ct);
-    const s=ctx.createBufferSource(), g=ctx.createGain(); s.buffer=back?sl.rev:sl.buf; s.playbackRate.value=rate;
+    const s=ctx.createBufferSource(), g=ctx.createGain(); s.buffer=back?B.r:B.b; s.playbackRate.value=rate;
     const vol=(c.vol??1)*.9; let st, len, dur;
-    if (P.stut){ const s0=P.sa, s1=Math.min(D,P.sa+P.stut); st=back?D-s1:s0; len=Math.max(.02,s1-s0); s.loop=true; s.loopStart=st; s.loopEnd=st+len; dur=Math.max(.05,EM.clock.beatMs()/1000); }
-    else { const a=Math.min(D,P.a), b=Math.min(D,P.b); st=back?D-b:a; len=Math.max(.02,b-a); dur=len/rate; }
+    if (P.stut){ const s0=P.sa, s1=Math.min(D,P.sa+P.stut); st=(back?D-s1:s0)*kb; len=Math.max(.02,s1-s0)*kb; s.loop=true; s.loopStart=st; s.loopEnd=st+len; dur=Math.max(.05,beatS(c)); }
+    else { const a=Math.min(D,P.a), b=Math.min(D,P.b); st=(back?D-b:a)*kb; len=Math.max(.02,b-a)*kb; dur=len/rate+(lp?.012:0); }
     g.gain.setValueAtTime(0,ct); g.gain.linearRampToValueAtTime(vol,ct+.004); g.gain.setValueAtTime(vol,ct+Math.max(.005,dur-.015)); g.gain.linearRampToValueAtTime(0,ct+dur);
-    s.connect(g); g.connect(out(sl)); s.start(ct,Math.max(0,st),P.stut?undefined:len+.01); s.stop(ct+dur+.03);
+    s.connect(g); g.connect(out(sl)); s.start(ct,Math.max(0,st),P.stut?undefined:len+(lp?.04:.01)); s.stop(ct+dur+.03);
     sl.voice={s,g};
   }
   // picture modes: one hit at time t (snapped to the synth's grid), with velocity, pan and pitch, like the synth's own voices
   function soundHit(sl,idx,t,vel,pan){
     const c=cfg(sl.i); if (!audible(sl,c)||!sl.on.length) return; const ctx=EM.audio.ctx, n=sl.on.length; idx=((idx%n)+n)%n;
-    const D=sl.buf.duration, st=sl.on[idx], en=sl.on[idx+1]??D, rate=Math.pow(2,(c.pitch-.5)*2), len=Math.max(.03,(en-st)*Math.max(.08,c.len));
+    const D=sl.buf.duration, st=sl.on[idx], en=sl.on[idx+1]??D, pl=plan(sl,c), B=bufFor(sl,pl.k), kb=B.k, rate=kb*pl.T, len=Math.max(.03,(en-st)*Math.max(.08,c.len));
     const rev=rnd()<c.rev*.9, vol=vel*(c.vol??1);
     if (c.choke) stopVoice(sl,t);
-    const s=ctx.createBufferSource(); s.buffer=rev?sl.rev:sl.buf; s.playbackRate.value=rate;
-    const g=ctx.createGain(), real=len/rate; g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+.004); g.gain.setValueAtTime(vol,t+Math.max(.005,real-.02)); g.gain.linearRampToValueAtTime(0,t+real);
+    const s=ctx.createBufferSource(); s.buffer=rev?B.r:B.b; s.playbackRate.value=rate;
+    const g=ctx.createGain(), real=len/pl.T; g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+.004); g.gain.setValueAtTime(vol,t+Math.max(.005,real-.02)); g.gain.linearRampToValueAtTime(0,t+real);
     const p=ctx.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,pan)); s.connect(g).connect(p).connect(out(sl));
-    s.start(t, Math.max(0,rev?D-st-len:st), len+.01); s.stop(t+real+.05); sl.voice={s,g};
+    s.start(t, Math.max(0,(rev?D-st-len:st)*kb), len*kb+.01); s.stop(t+real+.05); sl.voice={s,g};
     if (EM.AS) EM.AS.pic.midi(10+sl.i,36+idx%64,Math.round(vel*120),t,Math.min(.5,real));
   }
   /* trigger slice k: picture position + sound */
@@ -8120,12 +8177,18 @@ async function decodeMp4(ctx, ab, maxSec){
     sl.lastT=performance.now();
     if (o.t!==undefined) soundHit(sl,k,o.t,o.vel??.9,o.pan??0); else soundMusic(sl);
   }
+  /* Whole loop mode: the clip is fitted to N beats and each beat plays its own beat-long piece, so it never drifts off the beat */
+  function loopBeat(sl,c){ const P=sl.P, D=sl.dur, nb=fitBeats(sl,c)||1, an=offline()?EM.offline.an:EM.analysis.live, ck=clkOf(c), bc=ck?(sl.cb=(sl.cb||0)+1):an&&an.beatCount!=null?an.beatCount:(sl.lb=(sl.lb||0)+1);
+    const k=((bc-1)%nb+nb)%nb, a=k*D/nb, b=Math.min(D,a+D/nb*Math.max(.1,c.len)); let idx=0; for (let j=0;j<sl.on.length;j++) if (sl.on[j]<=a+1e-4) idx=j;
+    P.idx=idx; P.a=a; P.b=b; P.dir=rnd()<c.rev?-1:1; P.pos=P.dir*Math.sign(c.speed||1)>0?a:b-.001; P.stut=0;
+    if (rnd()<c.stut){ P.stut=Math.max(.05,(b-a)/4); P.sa=P.dir>0?a:b-P.stut; }
+    sl.lastT=performance.now(); soundMusic(sl); }
   /* per frame: music triggers and the playhead (picture modes only move the playhead) */
   function update(sl,dt){
     const c=cfg(sl.i), D=sl.dur, P=sl.P, A=Anow(); if (!D || !c.show || sl.rec) return;
-    const ns=sl.on.length, beat=A.beat===1, hit=A.onset===1||beat, other=()=>{ if (ns<2) return 0; let k; do k=Math.floor(rnd()*ns); while (k===P.idx); return k; };
+    const ns=sl.on.length, ck=clkOf(c), beat=ck?EM.clocks.ticks(ck)>0:A.beat===1, hit=A.onset===1||beat, other=()=>{ if (ns<2) return 0; let k; do k=Math.floor(rnd()*ns); while (k===P.idx); return k; };
     const pic=isPic(c.mode);
-    if (P.idx<0){ if (pic){ P.idx=0; P.a=0; P.b=sl.on[1]??D; P.pos=0; P.dir=1; } else trig(sl.i,0); }
+    if (P.idx<0){ if (pic){ P.idx=0; P.a=0; P.b=sl.on[1]??D; P.pos=0; P.dir=1; } else if (c.mode==='loop'){ P.idx=0; P.a=0; P.b=D/(fitBeats(sl,c)||1); P.pos=0; P.dir=1; } else trig(sl.i,0); }
     if (c.mode==='scrub'){ const tgt=Math.min(D-.001,(A.level||0)*1.4*D); P.pos+=(tgt-P.pos)*Math.min(1,dt*5); let k=0; for (let j=0;j<ns;j++) if (sl.on[j]<=P.pos) k=j;
       if (k!==P.idx){ P.idx=k; P.a=sl.on[k]; P.b=sl.on[k+1]??D; P.dir=1; P.stut=0; sl.lastT=performance.now(); soundMusic(sl); } return; }
     if (!pic){
@@ -8133,8 +8196,9 @@ async function decodeMp4(ctx, ab, maxSec){
       else if (c.mode==='seq'&&beat) trig(sl.i,P.idx+1);
       else if (c.mode==='hits'&&hit) trig(sl.i,other());
       else if (c.mode==='bass'&&hit) trig(sl.i,Math.floor(Math.min(.999,(A.bass||0)*1.2)*ns));
+      else if (c.mode==='loop'&&beat) loopBeat(sl,c);
     }
-    const sp=pic?Math.pow(2,(c.pitch-.5)*2):c.speed*(1+c.push*(A.level||0)*2.5); P.pos+=dt*sp*P.dir;
+    const pl=plan(sl,c), sp=pic?pl.T:pl.T*Math.sign(c.speed||1)*(1+c.push*(A.level||0)*2.5); P.pos+=dt*sp*P.dir;
     if (P.stut){ const lo=P.sa, hi=P.sa+P.stut; if (P.pos>=hi) P.pos=lo; if (P.pos<lo) P.pos=hi-.001; }
     else if (P.pos>=P.b){ if (pic){ P.pos=P.b-.001; } else if (c.pp){ P.dir=-P.dir; P.pos=P.b-.001; } else P.pos=P.a; }
     else if (P.pos<P.a){ if (c.pp&&!pic){ P.dir=-P.dir; P.pos=P.a; } else P.pos=P.b-.001; }
@@ -8210,7 +8274,7 @@ async function decodeMp4(ctx, ab, maxSec){
     sl.w=d.w; sl.h=d.h; sl.frames=frames; sl.diffs=(d.diffs||[]).slice(); sl.prevL=null; sl.name=d.name||''; 
     let buf=null; if (d.snd){ buf=new AudioBuffer({length:d.snd.ch[0].length, numberOfChannels:d.snd.ch.length, sampleRate:d.snd.sr}); d.snd.ch.forEach((a,c)=>buf.getChannelData(c).set(a)); }
     setSound(sl,buf,frames.length?frames.length/FPS:AMAX); slice(i); if (d.on&&d.on.length) sl.on=d.on.slice(); sl.note=d.note||sl.note; sl.mid=d.mid; place(i,false); }
-  return { N, SL, DEF, MODES, cfg, put, load, exportSlot, importSlot, record, rig, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
+  return { N, SL, DEF, MODES, FIT, plan, fitBeats, wsola, cfg, put, load, exportSlot, importSlot, record, rig, recStop, clear, slice, trig, tapSlice, paint, watch, step, isPic, COARSE, decodeAny,
     on:(t,f)=>ev.addEventListener(t,f), get any(){ return SL.some(s=>s.dur); } };
 })();
 
@@ -10214,8 +10278,13 @@ EM.uiSampler = (function(){
     cv.addEventListener('click',e=>{ const r=cv.getBoundingClientRect(); X.tapSlice(i,(e.clientX-r.left)/r.width); });
     const music=h('div',{class:'grid'}, slider(path,{key:'speed',label:'Speed (left = backwards)',min:-2,max:2,step:.05}), slider(path,{key:'push',label:'Loudness speeds it up'}),
       slider(path,{key:'stut',label:'Stutter'}), toggle(path,{key:'pp',label:'Ping-pong loop'}));
+    const keepM=toggle(path,{key:'keep',label:'Keep pitch (time stretch)'}), semi=slider(path,{key:'semi',label:'Pitch (semitones)',min:-12,max:12,step:1});
+    const fit=select(path,{key:'fit',label:'Fit to tempo',options:X.FIT});
+    const clk=EM.clocks?select(path,{key:'clk',label:'Beat from',options:Object.assign({beat:'The main beat'},EM.clocks.OPTS)}):null;
+    const stretch=h('div',{class:'grid'}, keepM, semi, fit, clk);
+    const fitNote=h('p',{class:'sub'},'');
     const pic=h('div',{class:'grid'}, select(path,{key:'grid',label:'Pad grid',options:{2:'2 × 2',3:'3 × 3',4:'4 × 4'}}), slider(path,{key:'touch',label:'Picture sensitivity'}),
-      slider(path,{key:'pitch',label:'Pitch'}), toggle(path,{key:'quant',label:'Snap to the beat'}), toggle(path,{key:'choke',label:'One slice at a time'}));
+      slider(path,{key:'pitch',label:'Pitch'}), toggle(path,{key:'keep',label:'Keep slice length (pitch alone)'}), toggle(path,{key:'quant',label:'Snap to the beat'}), toggle(path,{key:'choke',label:'One slice at a time'}));
     const picNote=h('p',{class:'sub'},'Picture modes follow the synth\'s eyes: start the sound (Sound or Loop tab) and move in front of the picture it reads.');
     const rigB=button('● Record the rig',()=>X.rig(i),{class:'rec rigrec',learn:'smp-rig-'+(i+1),title:'Record what the rig is playing: its picture and sound (sound only when Plays is Sound only). Then it gets cut into slices like any clip.'});
     const cam=select(path,{key:'cam',label:'Camera',options:{user:'Front / webcam',environment:'Back camera'}});
@@ -10227,10 +10296,11 @@ EM.uiSampler = (function(){
       grid(slider(path,{key:'vol',label:'Volume',min:0,max:1.5}), slider(path,{key:'bright',label:'Picture level'}), slider(path,{key:'sens',label:'Slice sensitivity'}),
         select(path,{key:'max',label:'Max slices',options:{8:'8',16:'16',32:'32',64:'64'}}), select(path,{key:'cuts',label:'Cut at',options:{hits:'Sound hits',change:'Picture changes',even:'Even pieces'}}),
         slider(path,{key:'rev',label:'Reverse chance'}), slider(path,{key:'len',label:'Slice length',min:.1,max:1})),
-      music, pic, picNote);
-    const sync=()=>{ const c=X.cfg(i), p=X.isPic(c.mode); el.hidden=!c.show; music.hidden=p; pic.hidden=!p; picNote.hidden=!p||!!(EM.AS&&EM.AS.isRunning()); cam.hidden=c.out==='audio'; };
+      music, stretch, fitNote, pic, picNote);
+    const sync=()=>{ const c=X.cfg(i), p=X.isPic(c.mode); el.hidden=!c.show; music.hidden=p; pic.hidden=!p; stretch.hidden=p; semi.hidden=!c.keep;
+      const nb=X.fitBeats(sl,c); fitNote.hidden=p||!nb; if (nb){ const bars=nb/4; fitNote.textContent='Fitted: the whole clip lasts '+(nb%4?nb+' beats':bars+(bars===1?' bar':' bars'))+(EM.clocks&&EM.clocks.is(c.clk)?' of '+EM.clocks.OPTS[c.clk]+' ticks':' at the current tempo')+', so Speed only sets the direction.'+(c.keep?'':' Turn on Keep pitch to keep its pitch too.'); } picNote.hidden=!p||!!(EM.AS&&EM.AS.isRunning()); cam.hidden=c.out==='audio'; };
     S.on(path,sync); sync(); if (EM.synth) EM.synth.onState(sync);
-    X.on('msg',e=>{ if (e.detail===i) msg.textContent=sl.msg||'Nothing loaded'; });
+    X.on('msg',e=>{ if (e.detail===i){ msg.textContent=sl.msg||'Nothing loaded'; sync(); } });
     X.on('rec',e=>{ if (e.detail===i){ const rg=!!(sl.rec&&sl.rec.rig); rec.textContent=sl.rec&&!rg?'■ Stop':'● Record'; rec.classList.toggle('on',!!sl.rec&&!rg); rigB.textContent=rg?'■ Stop':'● Record the rig'; rigB.classList.toggle('on',rg); } });
     cards.push({el,cv,i,sync}); return el;
   }
@@ -10318,6 +10388,7 @@ EM.uiClocks = (function(){
     for (let i=1;i<=4;i++) if (S.get('seq.s'+i+'.show')){ add(S.get('seq.s'+i+'.xclk'),'Seq '+i+(S.get('seq.s'+i+'.mode')==='xy'?' X':'')); if (S.get('seq.s'+i+'.mode')==='xy') add(S.get('seq.s'+i+'.yclk'),'Seq '+i+' Y'); }
     add(S.get('pl.bm.clk'),'Beat map'); add(S.get('pl.arp.rate'),'Arp'); add(S.get('pl.echo.time'),'Note echo');
     for (const s of ['a','b','c']) add(S.get('gp.ns.r'+s),'Stream '+s.toUpperCase());
+    for (let i=1;i<=6;i++){ const c=S.get('smp.s'+i); if (c&&c.show) add(c.clk,'Sampler '+i); }
     add(S.get('vis.cutMain'),'Main cuts'); add(S.get('vis.cutOvl'),'Overlay cuts');
     return U; }
   function draw(){ const U=users();
@@ -10872,9 +10943,10 @@ EM.dice = (function(){
       if (on.has('pix')){ on.add('pdrift'); S.set('vis.fx.pix',{shape:String(Math.floor(Math.random()*4))}); }
       for (const k of EM.VD.LOOK_KEYS) map(k,on.has(k),R(0,.35),R(.15,.6)); },
     sampler(){ // new playing settings for every shown slot (the clips stay)
-      const modes=EM.VIZ?['beat','seq','hits','bass','scrub']:['beat','seq','hits','bass','scrub','pads','scan','mhits','order']; let n=0;
+      const modes=EM.VIZ?['beat','seq','hits','bass','scrub','loop']:['beat','seq','hits','bass','scrub','loop','pads','scan','mhits','order']; let n=0;
       for (let i=1;i<=6;i++){ const p='smp.s'+i, c=S.raw(p); if (!c||!c.show) continue; n++;
-        S.set(p,Object.assign({},c,{mode:pick(modes), speed:pick([.5,1,1,1,2,-1]), push:R(0,.8), rev:R(0,.5), stut:R(0,.6), len:R(.2,1), pp:coin(.3), pitch:coin(.6)?.5:R(.25,.75), grid:pick([2,3,4]), touch:R(.3,.9), choke:coin(.3), mute:false})); }
+        S.set(p,Object.assign({},c,{mode:pick(modes), speed:pick([.5,1,1,1,2,-1]), push:R(0,.8), rev:R(0,.5), stut:R(0,.6), len:R(.2,1), pp:coin(.3), pitch:coin(.6)?.5:R(.25,.75), grid:pick([2,3,4]), touch:R(.3,.9), choke:coin(.3), mute:false,
+          keep:coin(.5), semi:coin(.6)?0:pick([-12,-7,-5,-2,3,5,7,12]), fit:pick(['off','off','auto','auto','4','8']), clk:EM.clocks&&coin(.3)?pick(EM.clocks.IDS):'beat'})); }
       return n; },
     console(){ // pans, widths, EQ tilts and a little automation on every strip but the master
       const auto=[];
@@ -11723,6 +11795,8 @@ EM.tour = (function(){
       {el:'[data-learn="smp-rig-1"]',t:'…or record the rig',b:`<p><em>Record the rig</em> captures what the rig is playing right now, picture and sound, and slices it. Put it back in the pool and the synth samples itself.</p>`},
       {el:'[data-path="smp.s1#out"]',t:'Plays',b:`<p>What each slice plays: <em>video + sound</em>, video only, or sound only. With pictures, the slot joins the source pool.</p>`},
       {el:'[data-path="smp.s1#mode"]',t:'Played by',b:`<p><em>Music</em> modes fire slices on beats, hits or the bass, or scrub with loudness. <em>Picture</em> modes let the synth's eyes play them: motion pads, scan line, movement hits, in order.</p>`},
+      {el:'[data-path="smp.s1#keep"]',t:'Time stretch',b:`<p>Turn on <em>Keep pitch</em> and <em>Speed</em> changes only the timing: half speed is twice as long at the same pitch, and <em>Pitch (semitones)</em> moves the pitch on its own. Off, it works like tape. In picture modes the same switch lets <em>Pitch</em> change without changing slice length.</p>`},
+      {el:'[data-path="smp.s1#fit"]',t:'Fit to tempo',b:`<p><em>Fit to tempo</em> stretches the whole clip to a set number of beats or bars at the current tempo (<em>Auto</em> picks the nearest), so a loop locks to the beat. <em>Beat from</em> picks the main beat or one of the six clocks, so a slot can run at its own rate. Played by <em>Whole loop, locked to the beat</em>, it plays straight through and each beat restarts its own piece, so it never drifts.</p>`},
       {el:'[data-slot="1"] .smpstrip',t:'The slices',b:`<p>Each mark is a cut; ${tap.toLowerCase()} one to play it. Raise <em>Slice sensitivity</em> for more cuts.</p>`}]},
     spec:{name:'Spectral',sub:'Freeze, smear and shift the rig\'s partials',steps:[
       {el:'[data-sec="spec"]',t:'Spectral',b:`<p>Takes what the rig is playing apart into a thousand partials and plays them back. It hears the rig but never itself, so it works on the synth, the voice, the samplers or a track.</p>`},
