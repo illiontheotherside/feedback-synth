@@ -377,6 +377,10 @@ body.rack-flipped{overflow:hidden}
 body.viz #tab-sound > :not(#smpMount):not(.vizhead){display:none!important}
 body.viz .vizhead{margin:4px 0 8px}
 body.viz label:has(> [data-path="listen.src"]), body.viz .ctl:has([data-path="listen.src"]){display:none!important}
+
+.clkled{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff5f3a;box-shadow:0 0 6px #ff5f3a;vertical-align:middle;margin-right:4px}
+.clkinfo{font:12px var(--f-mono,monospace);letter-spacing:0;text-transform:none;opacity:.8;margin-left:6px}
+.clkwho{display:block;margin-top:4px;opacity:.75;font-size:11px}
 </style></head>
 <body>
 <script>
@@ -465,6 +469,7 @@ EM.mod = (function(){
   if (EM.VIZ) Object.assign(SOUND,{sNote:'Tone (track)',sKick:'Kick (track)',sSnare:'Snare hit (track)',sHat:'Hats (track)',sChord:'Mids (track)',sScan:'Slow sweep'});
   const PIC={bright:'Brightness',dark:'Darkness',contrast:'Contrast',sat:'Colour amount',hue:'Hue',red:'Red',green:'Green',blue:'Blue',edges:'Detail',
     motion:'Motion',cx:'Light X',cy:'Light Y',mx:'Motion X',my:'Motion Y',scan:'Scan line'};
+  const CLK={}; for (let i=1;i<=6;i++) CLK['clk'+i]='Clock '+i;   // the six Clocks (core/clocks.js), gates
   const MAC={}; for (let i=1;i<=8;i++) MAC['k'+i]='Knob '+i; for (let i=1;i<=4;i++) MAC['b'+i]='Button '+i;   // the Combinator's macros
   const SEQ={}; const PLY={plKick:'Kick',plSnare:'Snare',plHat:'Hats',plClap:'Clap',plPerc:'Shaker & perc',plArp:'Arp note',plGate:'Arp gate',plChord:'Chord'}; for (let i=1;i<=4;i++){ SEQ['q'+i+'Note']=i+' · Note'; SEQ['q'+i+'Gate']=i+' · Gate'; SEQ['q'+i+'Mod']=i+' · Mod row'; } // from the cartesian sequencers (qNote, qGate… still work for sequencer 1)
   const TYPES={off:'Off',lfo:'LFO',random:'Random (smooth / stepped)',drift:'Drift (Perlin)',turing:'Turing machine',ball:'Bouncing ball',pendulum:'Pendulum',
@@ -497,10 +502,11 @@ EM.mod = (function(){
     for (let i=1;i<=N;i++) L.push(['m'+i,'Mod '+i]);
     for (const k in SEQ) L.push([k,'Sequencer · '+SEQ[k]]);
     for (const k in PLY) L.push([k,'Players · '+PLY[k]]);
+    for (const k in CLK) L.push([k,'Clocks · '+CLK[k]]);
     for (const k in MAC) L.push([k,'Combinator · '+MAC[k]]);
     return L; }
   const options=o=>Object.fromEntries(list(o));
-  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:PLY[k]?'Players · '+PLY[k]:MAC[k]?'Combinator · '+MAC[k]:k;
+  const label=k=>k==='none'?'—':SOUND[k]?'Sound · '+SOUND[k]:PIC[k]?'Picture · '+PIC[k]:/^m\d$/.test(k)?'Mod '+k.slice(1):SEQ[k]?'Sequencer · '+SEQ[k]:PLY[k]?'Players · '+PLY[k]:CLK[k]?'Clocks · '+CLK[k]:MAC[k]?'Combinator · '+MAC[k]:k;
 
   const fresh=()=>({ph:0,ph2:0,v:0,tgt:0,y:0,vy:0,th:0,w:0,reg:0xA5,cells:0x0180,step:-1,x:.37,env:0,stage:0,inHi:false,n0:Math.random(),n1:Math.random(),r0:0,r1:0});
   let st=Array.from({length:N},fresh);
@@ -579,13 +585,13 @@ EM.mod = (function(){
     const rnd=EM.rnd||Math.random;
     for (const k in MAC){ const v=S.get('macro.'+k); A[k]=k[0]==='b'?(v?1:0):(+v||0); }
     for (let i=0;i<N;i++){ const g=S.get('mod.g'+(i+1))||DEF; if (st[i].type!==g.type){ st[i]=fresh(); st[i].type=g.type; } const v=clamp(run(g, st[i], A, dt, rnd, i)); out[i]=v; A['m'+(i+1)]=v; }
-    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (const k in PLY) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; for (const k in MAC) F[k]=A[k]; }
+    if (F){ for (const k in SOUND) F[k]=+A[k]||0; for (const k in SEQ) F[k]=+A[k]||0; for (const k in PLY) F[k]=+A[k]||0; for (const k in CLK) F[k]=+A[k]||0; for (let i=0;i<N;i++) F['m'+(i+1)]=out[i]; for (const k in MAC) F[k]=A[k]; }
     links(A);
     if (!off){ hi=(hi+1)%64; for (let i=0;i<N;i++) hist[i][hi]=out[i]; }
   }
   EM.loop.add('mod', step, {phase:14});
 
-  return { N, ratioLabel, DRAW0, OPS, PLY, MAC, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
+  return { N, ratioLabel, DRAW0, OPS, PLY, CLK, MAC, SOUND, PIC, SEQ, TYPES, SHAPE, INPUT, SYNC, WAVES, NEEDS_IN, NO_IN, DEF, list, options, label, out, hist, get hi(){ return hi; },
     reset(){ st=Array.from({length:N},fresh); out.fill(0); },
     link(key, l){ const L=Object.assign({}, S.raw('mod.links')); if (l) L[key]=l; else delete L[key]; S.set('mod.links', L); },
     linked:key=>(S.raw('mod.links')||{})[key] };
@@ -798,6 +804,64 @@ EM.wav = function(buf){
   for (let i=0;i<n;i++) for (let c=0;c<ch;c++){ let s=Math.max(-1,Math.min(1,data[c][i])); s = s<0 ? s*0x800000 : s*0x7FFFFF; s|=0; v.setUint8(o++, s&255); v.setUint8(o++, (s>>8)&255); v.setUint8(o++, (s>>16)&255); }
   return new Blob([ab],{type:'audio/wav'});
 };
+
+/* ---- core/clocks.js ---- */
+/* Electric Mountain · core/clocks.js — Clocks (in the spirit of a Tempi-style module): six clocks, each a ratio of the
+   main tempo (multiply ÷ divide, so 3:2, 5:4 or 7:8 against the beat), with a phase shift and a mute. All of them count
+   from one shared beat position, so they stay locked to each other and to the bar however long they run.
+   Anything with a clock or rate menu can pick Clock 1–6: the cartesian sequencers, Beat map, Chords & arp, Note echo,
+   the Note streams and the picture's cut rates. Signals clk1…clk6 (a gate, high for the first half of each tick) go on
+   the mod bus too. Advances at loop phase 12; readers run at 13 or later. Offline renders start from bar 1.
+   API: OPTS, is(v), ticks(id), every(beats), beats(id), periodS(id), bpm(id), phase(id), reset(), randomize(). State clk.*. */
+EM.clocks = (function(){
+  const S=EM.state, N=6, IDS=Array.from({length:N},(_,i)=>'clk'+(i+1)), OPTS=Object.fromEntries(IDS.map((k,i)=>[k,'Clock '+(i+1)]));
+  // a polyrhythm set to start from: 1:1, 2:1, 3:2, 1:2, 4:3, 3:4 (only Clock 1 and 2 are used by anything until you pick them)
+  const START=[[1,1],[2,1],[3,2],[1,2],[4,3],[3,4]];
+  IDS.forEach((k,i)=>{ const D=(p,v,m)=>S.define('clk.'+k+'.'+p,v,m);
+    D('mul',START[i][0],{min:1,max:16,step:1,label:'Clock '+(i+1)+' ×'}); D('div',START[i][1],{min:1,max:16,step:1,label:'Clock '+(i+1)+' ÷'});
+    D('ph',0,{min:0,max:.99,step:.01,label:'Clock '+(i+1)+' phase shift'}); D('mute',false,{label:'Mute'}); });
+  const g=(k,p)=>S.get('clk.'+k+'.'+p);
+  let B=0, B0=-1e-9, save=null;   // shared beat position now and one frame ago
+  const beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000;
+  const is=v=>typeof v==='string'&&/^clk[1-6]$/.test(v);
+  const beats=k=>Math.max(1,+g(k,'div')||1)/Math.max(1,+g(k,'mul')||1);
+  const count=(p,off,b)=>Math.floor((b-off*p)/p+1e-9);
+  function every(p){ p=Math.max(1/64,+p||1); return Math.max(0,count(p,0,B)-count(p,0,B0)); }
+  function ticks(k){ if (!is(k)||g(k,'mute')) return 0; const p=beats(k), o=+g(k,'ph')||0; return Math.max(0,count(p,o,B)-count(p,o,B0)); }
+  function phase(k){ const p=beats(k), x=(B/p-(+g(k,'ph')||0)); return ((x%1)+1)%1; }
+  const periodS=k=>beats(k)*beatS(), bpm=k=>60/periodS(k);
+  const led=Object.fromEntries(IDS.map(k=>[k,0]));
+  function step(now, dt){
+    B0=B; B+=dt/Math.max(.05,beatS());
+    const off=EM.offline&&EM.offline.on, A=(off&&EM.offline.A)||(EM.analysis&&EM.analysis.A);
+    for (const k of IDS){ const t=ticks(k); led[k]=t?1:led[k]*Math.exp(-dt/.08); if (A) A[k]=g(k,'mute')?0:(phase(k)<.5?1:0); }
+    // the picture's cuts on a clock
+    if (EM.editor) for (const [p,l] of [['vis.cutMain','main'],['vis.cutOvl','ovl']]){ const m=S.get(p); if (is(m)&&ticks(m)) EM.editor.cut(l); }
+  }
+  EM.loop.add('clocks', step, {phase:12});
+  /* back to bar 1: everything on a clock lands on the downbeat together */
+  function reset(){ B=0; B0=-1e-9; }
+  if (EM.audio&&EM.audio.offlineHook) EM.audio.offlineHook({ enter(){ save={B,B0}; reset(); }, exit(){ if (save){ B=save.B; B0=save.B0; save=null; } } });
+  /* 🎲: new ratios (mostly musical ones, now and then an odd one) and a few players moved onto the clocks */
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  const RAT=[[1,1],[2,1],[4,1],[3,2],[2,3],[4,3],[3,4],[1,2],[1,4],[3,1],[5,4],[5,3],[6,4],[7,4],[7,8],[5,8],[9,8],[1,3],[8,3]];
+  function randomize(){
+    IDS.forEach((k,i)=>{ const r=i===0?pick([[1,1],[2,1],[4,1]]):pick(RAT); S.set('clk.'+k+'.mul',r[0]); S.set('clk.'+k+'.div',r[1]);
+      S.set('clk.'+k+'.ph',Math.random()<.7?0:pick([.25,.5,.75,+(Math.random()*.9).toFixed(2)])); S.set('clk.'+k+'.mute',false); });
+    const ids=()=>pick(IDS), coin=p=>Math.random()<p; let moved=0;
+    const on=p=>S.get(p);
+    for (let i=1;i<=4;i++) if (on('seq.s'+i+'.on')&&on('seq.s'+i+'.show')&&coin(.6)){ S.set('seq.s'+i+'.xclk',ids()); if (S.get('seq.s'+i+'.mode')==='xy') S.set('seq.s'+i+'.yclk',ids()); moved++; }
+    if (on('pl.arp.on')&&coin(.6)){ S.set('pl.arp.rate',ids()); moved++; }
+    if (on('pl.bm.on')&&coin(.3)){ S.set('pl.bm.clk',ids()); moved++; }
+    if (on('gp.ns.on')) for (const s of ['a','b','c']) if (coin(.5)){ S.set('gp.ns.r'+s,ids()); moved++; }
+    if (on('pl.echo.on')&&coin(.4)){ S.set('pl.echo.time',ids()); moved++; }
+    if (coin(.25)){ S.set('vis.cutOvl',ids()); moved++; }
+    // nothing playing on a clock yet: bring in a sequencer that runs on one
+    if (!moved&&EM.cart){ const q=EM.cart.seqs.find(q=>S.get(q.P('on'))&&S.get(q.P('show')))||EM.cart.seqs[0]; if (!S.get(q.P('on'))) q.randomize(); S.set(q.P('xclk'),pick(IDS.slice(1))); }
+  }
+  const label=k=>{ const m=+g(k,'mul'), d=+g(k,'div'); return m===d?'1:1':m+':'+d; };
+  return { N, IDS, OPTS, is, ticks, every, beats, periodS, bpm, phase, reset, randomize, label, led, get pos(){ return B; } };
+})();
 
 /* ---- audio/analysis.js ---- */
 /* Electric Mountain next · audio/analysis.js
@@ -3649,8 +3713,9 @@ EM.clock = (function(){
 EM.editor = (function(){
   const S=EM.state, VD=EM.VD, G=EM.gl; const pool=EM.sourcesPool;
   const L={ main:null, prev:null, ovl:null, fadeStart:0 }; let seq={main:0,ovl:0}, phIdx=0, ph=null;
-  S.define('vis.cutMain','4',{label:'Main cuts',options:Object.fromEntries(VD.CUTS)});
-  S.define('vis.cutOvl','8',{label:'Overlay cuts',options:Object.fromEntries(VD.CUTS)});
+  const CUTO=()=>Object.assign(Object.fromEntries(VD.CUTS),EM.clocks?Object.fromEntries(Object.entries(EM.clocks.OPTS).map(([k,v])=>[k,'On '+v])):{});   // a Clock cuts in clocks.js
+  S.define('vis.cutMain','4',{label:'Main cuts',options:CUTO()});
+  S.define('vis.cutOvl','8',{label:'Overlay cuts',options:CUTO()});
   S.define('vis.order','random',{label:'Order',options:{random:'Random',seq:'In order'}});
   const clockNow=()=>EM.offline&&EM.offline.on?EM.offline.now:performance.now();
   function placeholders(){ if (ph) return ph;
@@ -6244,9 +6309,9 @@ EM.fe = (function(){
   S.define('fe.skip',[],{label:'Leave alone'});
   S.define('fe.dur','auto',{label:'Piece length',options:{auto:'Short (about 40 bars)','1':'1 minute','2':'2 minutes','3':'3 minutes','5':'5 minutes','8':'8 minutes','10':'10 minutes','15':'15 minutes','20':'20 minutes','30':'30 minutes'}});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
-  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
+  const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',clk:'Clocks',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
     mod:'Modulators',sources:'Sources & cuts',effects:'Effects & looks',key:'Shape & key',pf:'Particle field',fr:'Fractal dive',warp:'Picture warps',colour:'Keys & colour',fs:'Frame store',vx:'Video mixer',console:'Audio console'};
-  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^bw|^random-bw/,'bw'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
+  const RULES=[[/^loop$|^loop-go$/,'loop'],[/^scene/,'scenes'],[/^smp|^random-sampler/,'sampler'],[/^gran|^random-gran/,'gran'],[/^seq\.|^random-cart/,'seq'],[/^clk|^random-clk/,'clk'],[/^pl\.|^random-pl/,'players'],[/^phys|^random-phys/,'phys'],[/^keys|^random-keys/,'keys'],[/^morph|^random-morph/,'morph'],[/^poly|^random-poly/,'poly'],[/^pv|^random-pv/,'pv'],[/^bw|^random-bw/,'bw'],[/^gp\.|^random-g(en|p)/,'gen'],[/^dist\.|^move\.|^fx\.|^random-(fx|dist|move)/,'fx'],[/^kit|^random-kit/,'kit'],[/^voc\.|^random-voc/,'voc'],[/^(char|gate|mstr)\.|^random-(char|pgate|master|charmaster)$/,'char'],[/^wcv|^random-wcv/,'wcv'],[/^spec|^random-spec/,'spec'],
     [/^space|^random-(space|flt|echo|tex)$/,'space'],[/^mod\.|^random-(mods|links|modlinks)$/,'mod'],[/^vis\.(cut|order|blend|fade|genPool)|^random-(sources|editing)$|^cut-/,'sources'],
     [/^vis\.(map|fx|chain)|^random-(looks|modules|mapping|chain)$/,'effects'],[/^vis\.key|^random-key/,'key'],[/^vis\.pf|^random-pf|^pf-/,'pf'],[/^vis\.fr|^random-fr|^fr-/,'fr'],[/^vis\.warp|^random-warp/,'warp'],[/^vis\.col|^random-colour/,'colour'],
     [/^vis\.fs|^random-fs|^fs-/,'fs'],[/^vx|^random-vmix/,'vx'],[/^mix\.|^random-console|^random-duck|^duck\./,'console'],[/^macro\.|^random-combi/,'mod']];
@@ -8347,7 +8412,7 @@ EM.cart = (function(){
   if (S.raw('seq.steps')!==undefined && !EM.store.get('em2-seq-moved')){ EM.store.set('em2-seq-moved',1); for (const p of ['on','steps','target','mode','xclk','yclk','xdir','ydir','xsrc','ysrc','wave','oct','trans','cut','res','modcut','dec','glide','prob','level']){ const v=S.raw('seq.'+p); if (v!==undefined) S.set(P(1,p),v); } }
 
   const DIVS={'0.25':'1/16','0.5':'1/8','1':'1 beat','2':'2 beats','4':'1 bar'};
-  const clockOpts=()=>Object.assign({},DIVS,...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none').map(([k,v])=>({[k]:'On '+v})));
+  const clockOpts=()=>Object.assign({},DIVS,EM.clocks?EM.clocks.OPTS:{},...Object.entries(EM.mod.options({})).filter(([k])=>k!=='none'&&!/^clk\d$/.test(k)).map(([k,v])=>({[k]:'On '+v})));
   const SC={'minor':[0,2,3,5,7,8,10],'major':[0,2,4,5,7,9,11],'dorian':[0,2,3,5,7,9,10],'phrygian':[0,1,3,5,7,8,10],'lydian':[0,2,4,6,7,9,11],'mixolydian':[0,2,4,5,7,9,10],
     'harmonic minor':[0,2,3,5,7,8,11],'pentatonic minor':[0,3,5,7,10],'pentatonic major':[0,2,4,7,9],'hirajoshi':[0,2,3,7,8],'whole tone':[0,2,4,6,8,10],'chromatic':[0,1,2,3,4,5,6,7,8,9,10,11]};
   const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'], DRUMS=['Kick','Snare','Hat','Open hat','Clap','Shaker','Perc 1','Perc 2'];
@@ -8380,8 +8445,9 @@ EM.cart = (function(){
       v.f.Q.setValueAtTime(.7+(+g('res'))*18,t); v.f.frequency.cancelScheduledValues(t); v.f.frequency.setValueAtTime(Math.min(16000,fc*3),t); v.f.frequency.setTargetAtTime(fc,t+.005,dec*.35);
       v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(v.g.gain.value,t); v.g.gain.linearRampToValueAtTime(amp,t+.004); v.g.gain.setTargetAtTime(0,t+.01,dec*.4); }
     const adv=(p,d,dir,rnd)=>{ if (dir==='rnd') return [Math.floor(rnd()*4),d]; if (dir==='back') return [(p+3)%4,d]; if (dir==='pp'){ let n=p+d; if (n>3||n<0){ d=-d; n=p+d; } return [n,d]; } return [(p+1)%4,d]; };
-    function clock(sel, ph, hiKey, dt, A){ if (!sel||sel==='off') return false; const div=parseFloat(sel);
-      if (isFinite(div)){ st[ph]+=dt/Math.max(.03,(EM.clock?EM.clock.beatMs():500)/1000*div); if (st[ph]>=1){ st[ph]-=Math.floor(st[ph]); return true; } return false; }
+    // beat divisions and the six Clocks all count from the shared bar (core/clocks.js), so sequencers stay in step with each other
+    function clock(sel, ph, hiKey, dt, A){ if (!sel||sel==='off') return false; const C=EM.clocks; if (C&&C.is(sel)) return C.ticks(sel)>0; const div=parseFloat(sel);
+      if (isFinite(div)){ if (C) return C.every(div)>0; st[ph]+=dt/Math.max(.03,(EM.clock?EM.clock.beatMs():500)/1000*div); if (st[ph]>=1){ st[ph]-=Math.floor(st[ph]); return true; } return false; }
       const v=+A[sel]||0; if (!st[hiKey] && v>.55){ st[hiKey]=true; return true; } if (st[hiKey] && v<.35) st[hiKey]=false; return false; }
     function step(dt, A){
       st.gate*=Math.exp(-dt/.09);
@@ -8576,6 +8642,8 @@ EM.players = (function(){
   const CHORDS={triad:[0,2,4],seventh:[0,2,4,6],ninth:[0,2,4,6,8],sus2:[0,1,4],sus4:[0,3,4],power:[0,4,7],quartal:[0,3,6],cluster:[0,1,2]};
   const CNAMES={triad:'Triad',seventh:'7th',ninth:'9th',sus2:'Sus 2',sus4:'Sus 4',power:'Power (root + 5th)',quartal:'Fourths',cluster:'Cluster'};
   const PATS={up:'Up',down:'Down',updown:'Up and down',converge:'Outside in',pedal:'Root pedal',random:'Random',chord:'Chord (all together)'};
+  const CK=()=>EM.clocks?EM.clocks.OPTS:{};
+  Object.assign(RATES,CK()); Object.assign(ETIMES,CK());
   const TGTS={lead:'Synth lead',voice:'West coast voice',phys:'Physical voice',poly:'Shapeshifter voice'};
   // Beat map: two grooves per drum (straight, broken), 16 steps, 0-9 = how important the hit is
   // rows: kick, snare, hat, open hat, clap, shaker, perc 1, perc 2 (the drum kit's slots)
@@ -8587,6 +8655,7 @@ EM.players = (function(){
   D('bm.on',false,{label:'Beat map on'}); D('bm.x',.45,{min:0,max:1,step:.01,label:'Sparse → busy'}); D('bm.y',.2,{min:0,max:1,step:.01,label:'Straight → broken'});
   D('bm.chaos',.1,{min:0,max:1,step:.01,label:'Chaos'}); D('bm.swing',0,{min:0,max:.7,step:.01,label:'Swing'}); D('bm.fill',.4,{min:0,max:1,step:.01,label:'Fills (every 4th bar)'});
   D('bm.extra',.5,{min:0,max:1,step:.01,label:'Claps, shakers & perc'}); D('bm.level',.85,{min:0,max:1,step:.01,label:'Level'});
+  D('bm.clk','main',{label:'Steps on',options:Object.assign({main:'The beat (16ths)'},CK())});
   D('arp.on',false,{label:'Chords & arp on'}); D('arp.prog','0,5,2,6',{label:'Chords',options:PROGS}); D('arp.src','m1',{label:'Signal'}); D('arp.bars','1',{label:'Chord length',options:{'0.5':'2 beats','1':'1 bar','2':'2 bars','4':'4 bars'}});
   D('arp.lane','0,5,3,4,0,5,6,4',{label:'Chord lane'}); D('arp.chord','seventh',{label:'Chord',options:CNAMES}); D('arp.pat','up',{label:'Pattern',options:PATS}); D('arp.rate','0.25',{label:'Rate',options:RATES});
   D('arp.oct',2,{min:1,max:4,step:1,label:'Octaves'}); D('arp.base',0,{min:-2,max:2,step:1,label:'Octave'}); D('arp.gate',.4,{min:.05,max:1,step:.01,label:'Note length'});
@@ -8601,6 +8670,7 @@ EM.players = (function(){
   const X=()=>EM.AS&&EM.AS.seq, key=()=>EM.cart?EM.cart.key():{root:9,sc:[0,2,3,5,7,8,10],oct:0};
   const midiOf=d=>{ const k=key(), L=k.sc.length, o=Math.floor(d/L); return 48+k.root+12*(k.oct+(+g('arp.base')||0))+12*o+k.sc[((d%L)+L)%L]; };
   const beatS=()=>(EM.clock?EM.clock.beatMs():500)/1000;
+  const isC=v=>!!(EM.clocks&&EM.clocks.is(v)), beatsOf=v=>isC(v)?EM.clocks.beats(v):(parseFloat(v)||.25);   // a rate in beats, a clock's too
 
   /* what each unit wants from the audio synth: the cartesian sequencers ask, and so do the players */
   function wants(w){ if (EM.genplay) EM.genplay.wants(w); if (g('bm.on')) w.drums=true; if (g('arp.on')&&g('arp.target')==='lead') w.lead=true; if (g('arp.on')&&g('arp.pad')) w.pad=true; }
@@ -8621,7 +8691,7 @@ EM.players = (function(){
       n.vel*=1-(+g('rt.vel'))*rnd();
       if (!isD && rnd()<+g('rt.pitch')){ const r=1+Math.floor(rnd()*(+g('rt.range'))); n.deg+=rnd()<.5?-r:r; n.midi=midiOf(n.deg); } }
     sound(n); if (isD) st.hits[n.drum]=1; else { st.arpN=Math.max(0,Math.min(1,(n.midi-36)/60)); st.arpG=1; }
-    if (g('echo.on') && (!isD||g('echo.drums'))){ const dt=parseFloat(g('echo.time'))*beatS(), f=1-(+g('echo.fade'))*.85, ps=+g('echo.pitch');
+    if (g('echo.on') && (!isD||g('echo.drums'))){ const dt=beatsOf(g('echo.time'))*beatS(), f=1-(+g('echo.fade'))*.85, ps=+g('echo.pitch');
       for (let r=1;r<=g('echo.n');r++){ const vel=n.vel*Math.pow(f,r); if (vel<.04) break; Q.push({at:st.T+r*dt, n:Object.assign({},n,{vel, midi:n.midi+ps*r})}); } }
   }
   /* Beat map: mix the two grooves by Y, keep the hits above the X threshold, chaos nudges, fills on bar 4 */
@@ -8639,7 +8709,7 @@ EM.players = (function(){
     const L=pr.split(',').map(Number); return L[ci%L.length]; }
   function chordNotes(deg){ const c=CHORDS[g('arp.chord')]||CHORDS.triad, o=Math.max(1,g('arp.oct')|0), L=key().sc.length, N=[];
     for (let k=0;k<o;k++) for (const d of c) N.push(deg+d+k*L); return N; }
-  function arpStep(){ const N=st.notes; if (!N.length) return; const pat=g('arp.pat'), n=N.length, i=st.ai++, lv=.35+.65*(+g('arp.level')), dur=+g('arp.gate')*parseFloat(g('arp.rate'))*beatS()*1.6;
+  function arpStep(){ const N=st.notes; if (!N.length) return; const pat=g('arp.pat'), n=N.length, i=st.ai++, lv=.35+.65*(+g('arp.level')), dur=+g('arp.gate')*beatsOf(g('arp.rate'))*beatS()*1.6;
     let list;
     if (pat==='chord') list=N.slice(0,Math.min(n,5));
     else { let d;
@@ -8655,15 +8725,17 @@ EM.players = (function(){
     const bmOn=g('bm.on'), arOn=g('arp.on'), A=(EM.offline&&EM.offline.on&&EM.offline.A)||(EM.analysis&&EM.analysis.A);
     if (!bmOn&&!arOn){ st.p16=0; st.s=-1; st.next=0; st.ap=0; st.cbar=-1; }
     else {
-      const bs=beatS(); st.p16+=dt/(bs/4);
-      while (st.p16>=st.next){ st.s++; const s=st.s%16, bar=Math.floor(st.s/16);
+      const bs=beatS(), bc=g('bm.clk'), onClk=isC(bc);
+      // Beat map on a clock: each tick is one step of the groove (no swing); else 16ths of the beat
+      let n=0; if (onClk){ n=EM.clocks.ticks(bc); st.p16=0; st.next=0; } else st.p16+=dt/(bs/4);
+      while (onClk?n-->0:st.p16>=st.next){ st.s++; const s=st.s%16, bar=Math.floor(st.s/16);
         const c16=Math.max(1,Math.round((parseFloat(g('arp.bars'))||1)*16));
         if (arOn && (st.s%c16===0 || st.cbar<0)){ const ci=Math.floor(st.s/c16), deg=chordDeg(ci); st.cbar=ci;
           if (deg!==st.chord||!st.notes.length){ st.chord=deg; st.notes=chordNotes(deg); if (g('arp.pad')&&X()) X().pad(deg); } else st.notes=chordNotes(deg); }
         if (bmOn){ const hits=groove(s,bar,true); st.lastDrums=hits; const lv=+g('bm.level'); hits.forEach((v,k)=>{ if (v) out({drum:k, vel:v*(.3+.7*lv)}); }); }
         st.nfire++;
         const nx=st.s+1; st.next=nx+(nx%2?(+g('bm.swing'))*.66:0); }
-      if (arOn){ const r=parseFloat(g('arp.rate'))||.25; st.ap+=dt/(bs*r); while (st.ap>=1){ st.ap-=1; arpStep(); } }
+      if (arOn){ const rv=g('arp.rate'); if (isC(rv)){ st.ap=0; for (let k=EM.clocks.ticks(rv);k>0;k--) arpStep(); } else { const r=parseFloat(rv)||.25; st.ap+=dt/(bs*r); while (st.ap>=1){ st.ap-=1; arpStep(); } } }
     }
     if (A){ A.plKick=st.hits[0]; A.plSnare=st.hits[1]; A.plHat=Math.max(st.hits[2],st.hits[3]); A.plClap=st.hits[4]; A.plPerc=Math.max(st.hits[5],st.hits[6],st.hits[7]); A.plArp=st.arpN; A.plGate=st.arpG; A.plChord=((st.chord%7)+7)%7/6; }
   }
@@ -8855,6 +8927,7 @@ EM.genplay = (function(){
   const S=EM.state, D=(p,v,m)=>S.define('gp.'+p,v,m), g=p=>S.get('gp.'+p), set=(p,v)=>S.set('gp.'+p,v);
   const EVERY={'1':'Every bar','2':'Every 2 bars','4':'Every 4 bars','8':'Every 8 bars'};
   const RATES={'0.25':'1/16','0.5':'1/8','0.75':'Dotted 1/8','1':'1/4','1.5':'Dotted 1/4','2':'1/2','4':'1 bar'};
+  if (EM.clocks) Object.assign(RATES,EM.clocks.OPTS);
   const TGTS={lead:'Synth lead',voice:'West coast voice',phys:'Physical voice',poly:'Shapeshifter voice'};
   D('mut.on',false,{label:'Mutator on'}); D('mut.every','2',{label:'How often',options:EVERY}); D('mut.amt',.25,{min:0,max:1,step:.01,label:'How much'});
   D('mut.what','both',{label:'Changes',options:{notes:'Notes',rhythm:'Rhythm',both:'Notes and rhythm'}}); D('mut.seq','all',{label:'Sequencers',options:{all:'All that are on','1':'Sequencer 1','2':'Sequencer 2','3':'Sequencer 3','4':'Sequencer 4'}});
@@ -8922,8 +8995,9 @@ EM.genplay = (function(){
         if (g('mut.on')&&bar>0&&bar%(+g('mut.every'))===0) mutate();
         if (g('bass.on')){ const ev=+g('bass.evolve'); if (ev&&bar>0&&bar%ev===0) writeBass();
           if (g('bass.follow')){ const c=chord(); let t=((c%7)+7)%7; if (t>3) t-=7; const i=+g('bass.seq'); if (S.get(SP(i,'trans'))!==t) S.set(SP(i,'trans'),t,'mut'); } } }
-      if (g('ns.on')) ['a','b','c'].forEach((k,j)=>{ const r=parseFloat(g('ns.r'+k))||.5; st.acc[j]+=dt/(bs*r);
-        while (st.acc[j]>=1){ st.acc[j]-=1; if (rnd()<+g('ns.d'+k)){ const deg=stream(j), m=EM.players.midiOf(deg); play(m,(.45+.55*(+g('ns.level')))*(.65+.35*rnd())*(j===2?.8:1), Math.max(.05,+g('ns.len')*r*bs*1.5)); st.note=Math.max(0,Math.min(1,(m-36)/60)); st.gate=1; } } }); }
+      if (g('ns.on')) ['a','b','c'].forEach((k,j)=>{ const rv=g('ns.r'+k), C=EM.clocks, onC=!!(C&&C.is(rv)), r=onC?C.beats(rv):(parseFloat(rv)||.5); let n=0;
+        if (onC){ n=C.ticks(rv); st.acc[j]=0; } else st.acc[j]+=dt/(bs*r);
+        while (onC?n-->0:st.acc[j]>=1){ if (!onC) st.acc[j]-=1; if (rnd()<+g('ns.d'+k)){ const deg=stream(j), m=EM.players.midiOf(deg); play(m,(.45+.55*(+g('ns.level')))*(.65+.35*rnd())*(j===2?.8:1), Math.max(.05,+g('ns.len')*r*bs*1.5)); st.note=Math.max(0,Math.min(1,(m-36)/60)); st.gate=1; } } }); }
     if (A){ A.gpNote=st.note; A.gpGate=st.gate; }
   }
   EM.loop.add('genplay', step, {phase:14});
@@ -10224,6 +10298,37 @@ EM.uiGran = (function(){
   return { build, draw };
 })();
 
+/* ---- ui/clocks.js ---- */
+/* Electric Mountain · ui/clocks.js — the Clocks panel (Sound tab, before the sequencers): six clocks as ratios of the
+   main tempo, each with × and ÷, a phase shift, a mute and a light that blinks on every tick. Also shows which
+   players and sequencers follow each clock. */
+EM.uiClocks = (function(){
+  const {h,slider,toggle,button,section,row,grid}=EM.ui, S=EM.state, C=EM.clocks, P=(k,p)=>'clk.'+k+'.'+p;
+  const leds={}, info={}, who={};
+  // who listens to which clock: so a clock's card can say what it drives
+  function users(){ const U=Object.fromEntries(C.IDS.map(k=>[k,[]])), add=(v,t)=>{ if (U[v]) U[v].push(t); };
+    for (let i=1;i<=4;i++) if (S.get('seq.s'+i+'.show')){ add(S.get('seq.s'+i+'.xclk'),'Seq '+i+(S.get('seq.s'+i+'.mode')==='xy'?' X':'')); if (S.get('seq.s'+i+'.mode')==='xy') add(S.get('seq.s'+i+'.yclk'),'Seq '+i+' Y'); }
+    add(S.get('pl.bm.clk'),'Beat map'); add(S.get('pl.arp.rate'),'Arp'); add(S.get('pl.echo.time'),'Note echo');
+    for (const s of ['a','b','c']) add(S.get('gp.ns.r'+s),'Stream '+s.toUpperCase());
+    add(S.get('vis.cutMain'),'Main cuts'); add(S.get('vis.cutOvl'),'Overlay cuts');
+    return U; }
+  function draw(){ const U=users();
+    for (const k of C.IDS){ if (!leds[k]||!leds[k].isConnected) return; const on=!S.get(P(k,'mute')); leds[k].style.opacity=on?(.25+.75*C.led[k]).toFixed(2):'.12';
+      const t=C.label(k)+' · '+Math.round(C.bpm(k))+' bpm'; if (info[k].textContent!==t) info[k].textContent=t;
+      const w=U[k].length?'Drives: '+U[k].join(', '):'Not used yet: pick Clock '+k.slice(3)+' in a clock or rate menu'; if (who[k].textContent!==w) who[k].textContent=w; } }
+  function build(after){
+    const cards=C.IDS.map((k,i)=>{ leds[k]=h('i',{class:'clkled'}); info[k]=h('b',{class:'clkinfo'}); who[k]=h('small',{class:'clkwho'});
+      return h('div',{class:'spunit','data-unit':'clk-'+(i+1)}, h('h3',{},leds[k],' Clock '+(i+1),' ',info[k]),
+        row(toggle(P(k,'mute'),{label:'Mute'})), grid(slider(P(k,'mul'),{label:'× Multiply'}), slider(P(k,'div'),{label:'÷ Divide'}), slider(P(k,'ph'),{label:'Phase shift'})), who[k]); });
+    const root=section('Clocks',{color:'blu',key:'clk',sub:'Six clocks, each a ratio of the main tempo: × speeds it up, ÷ slows it down, so 3 × and 2 ÷ plays three ticks in the time of two beats. They all count from the same bar, so they never drift apart. Pick Clock 1–6 in any sequencer clock, the Players\' rates, the Note streams or the picture\'s cut menus.'},
+      row(button('🎲 Randomize',()=>C.randomize(),{learn:'random-clk',title:'New ratios, and a few of the players and sequencers that are on move onto the clocks'}),
+          button('⟲ Back to bar 1',()=>C.reset(),{learn:'clk-reset',title:'Every clock starts again from the downbeat, together'})),
+      h('div',{class:'spunits'},...cards));
+    after.after(root); EM.loop.add('ui-clk', draw, {phase:90, every:3}); return root;
+  }
+  return { build };
+})();
+
 /* ---- ui/cart.js ---- */
 /* Electric Mountain next · ui/cart.js — the Cartesian sequencers panel (Sound tab, after Granular). Up to four cards.
    Pads: tap toggles the gate, drag up/down changes the note (or the mod row). When a sequencer plays the synth's drums,
@@ -10321,7 +10426,7 @@ EM.uiPlayers = (function(){
       row(button('🎲 Randomize',()=>PL.randomize(),{learn:'random-players',title:'A new groove, chords and arp, sometimes with echo and randomness, all switched on'})),
       h('div',{class:'spunits'},
         h('div',{class:'spunit','data-unit':'pl-bm'}, h('h3',{},'Beat map'), row(toggle(P('bm.on'),{label:'On'}), dice('bm','','A new spot on the map, chaos, swing and fills')),
-          pad, grd, grid(slider(P('bm.x')), slider(P('bm.y')), slider(P('bm.chaos')), slider(P('bm.swing')), slider(P('bm.fill')), slider(P('bm.extra')), slider(P('bm.level')))),
+          pad, grd, grid(slider(P('bm.x')), slider(P('bm.y')), slider(P('bm.chaos')), select(P('bm.clk')), slider(P('bm.swing')), slider(P('bm.fill')), slider(P('bm.extra')), slider(P('bm.level')))),
         h('div',{class:'spunit','data-unit':'pl-arp'}, h('h3',{},'Chords & arp'), row(toggle(P('arp.on'),{label:'On'}), dice('arp','','New chords, pattern and rate'), toggle(P('arp.pad'),{label:'Pad follows'})), chordEl,
           grid(select(P('arp.prog')), select(P('arp.bars')), select(P('arp.chord')), select(P('arp.pat')), select(P('arp.rate')), select(P('arp.target')), slider(P('arp.oct')), slider(P('arp.base')), slider(P('arp.gate')), slider(P('arp.tone')), slider(P('arp.level'))), srcRow, lane),
         h('div',{class:'spunit','data-unit':'pl-echo'}, h('h3',{},'Note echo'), row(toggle(P('echo.on'),{label:'On'}), dice('echo','','New repeats, time and pitch step'), toggle(P('echo.drums'),{label:'Drums too'})),
@@ -11540,15 +11645,15 @@ EM.tour = (function(){
       {el:'[data-learn="random-tex"]',t:'Randomize, and modulate',b:`<p>Every 🎲 makes new settings and switches its unit on, sometimes with a mod link (on Morph, Cut-off or Feedback). <em>R</em> on the Sound tab and <em>Shift+R</em> can bring them in too. Assign mod reaches every slider here.</p>`}]},
     players:{name:'Players',sub:'A drummer, chords and an arp, echo and randomness that play the rig',steps:[
       {el:'[data-sec="players"]',t:'Players',b:`<p>Four players that perform the rig for you, in its key and tempo. Each has its own on switch and 🎲, and the big 🎲 deals out a whole band.</p>`},
-      {el:'[data-unit="pl-bm"]',t:'Beat map',b:`<p>A drummer you steer with one dot. Left to right goes from sparse to busy, top to bottom from a straight beat to a broken one. The strip below shows the groove it makes, one row per drum kit slot. <em>Claps, shakers &amp; perc</em> brings in the extra rows. <em>Chaos</em> adds variations, <em>Fills</em> liven up every 4th bar. It plays the synth's drum kit, even when the loop is stopped.</p>`},
-      {el:'[data-unit="pl-arp"]',t:'Chords & arp',b:`<p>Pick a chord progression (or follow the synth, a signal or chance), a chord shape and a pattern. It plays the synth lead or the West coast voice. <em>Pad follows</em> moves the synth pad with the chords. <em>Chord lane</em> lets you write your own eight bars: tap each chip for the next chord.</p>`},
+      {el:'[data-unit="pl-bm"]',t:'Beat map',b:`<p>A drummer you steer with one dot. Left to right goes from sparse to busy, top to bottom from a straight beat to a broken one. The strip below shows the groove it makes, one row per drum kit slot. <em>Claps, shakers &amp; perc</em> brings in the extra rows. <em>Chaos</em> adds variations, <em>Fills</em> liven up every 4th bar. <em>Steps on</em> can move it from 16ths onto one of the six Clocks. It plays the synth's drum kit, even when the loop is stopped.</p>`},
+      {el:'[data-unit="pl-arp"]',t:'Chords & arp',b:`<p>Pick a chord progression (or follow the synth, a signal or chance), a chord shape and a pattern. It plays the synth lead or the West coast voice. <em>Pad follows</em> moves the synth pad with the chords. <em>Chord lane</em> lets you write your own eight bars: tap each chip for the next chord. Its <em>Rate</em> can be a Clock, for an arp at 3:2 or 5:4 against the drums.</p>`},
       {el:'[data-unit="pl-echo"]',t:'Note echo',b:`<p>Repeats every note in time. The <em>pitch step</em> climbs or falls with each repeat, and <em>Fade</em> lets them die away.</p>`},
       {el:'[data-unit="pl-rt"]',t:'Random tool',b:`<p>Keeps it human: skips some notes, varies how hard they hit, and now and then jumps a note up or down the scale.</p>`},
       {el:'[data-learn="random-players"]',t:'Randomize',b:`<p>A new groove, chords and arp, sometimes with echo and randomness. <em>R</em> on Sound and <em>Shift+R</em> can bring them in, Chaos Conductor can play them, and their kick, snare, hats, claps, percussion and arp notes are signals any modulator, mapping or Sidechain can follow.</p>`}]},
     gen:{name:'Generators',sub:'Mutator, note streams and a bassline writer',steps:[
       {el:'[data-sec="gen"]',t:'Generators',b:`<p>Three generators that write and change music on their own. Each has its own <em>On</em> and 🎲.</p>`},
       {el:'[data-unit="gp-mut"]',t:'Mutator',b:`<p>Every few bars it changes some notes and gates in the sequencers that are on. <em>Snap back</em> swaps between your pattern and a mutation; <em>Beat map drift</em> nudges the beat map's dot too. Your own edits become the new pattern.</p>`},
-      {el:'[data-unit="gp-ns"]',t:'Note streams',b:`<p>Three streams, each with its own rate and density, walking or jumping through the key. <em>Chord notes only</em> keeps them on the chord the arp or synth is playing. They play the lead, the West coast voice or the Physical voice.</p>`},
+      {el:'[data-unit="gp-ns"]',t:'Note streams',b:`<p>Three streams, each with its own rate (a beat division or one of the Clocks) and density, walking or jumping through the key. <em>Chord notes only</em> keeps them on the chord the arp or synth is playing. They play the lead, the West coast voice or the Physical voice.</p>`},
       {el:'[data-unit="gp-bass"]',t:'Bassline',b:`<p>Writes a bassline into a cartesian sequencer and switches it on, on its own mono synth. <em>Follows the chords</em> moves it with each chord; <em>New line</em> writes a fresh one every few bars.</p>`},
       {el:'[data-learn="random-gen"]',t:'Randomize',b:`<p>New note streams, sometimes a bassline and the mutator, all switched on.</p>`}]},
     kit:{name:'Drum kit',sub:'Build your own kit from glitch, soul, jazz, punk, arena rock and more',steps:[
@@ -11560,12 +11665,18 @@ EM.tour = (function(){
       {el:'[data-sec="voc"]',t:'Vocoder',b:`<p>The <em>modulator</em> talks: your mic, the track, the synth drums. The <em>carrier</em> sings: a buzzing chord that follows the rig's chords, the pad, the lead, the West coast voice or the whole rig. ${tap} <em>🎤 Mic</em> to talk through it.</p>`},
       {el:'[data-path="voc.bands"]',t:'Voice',b:`<p>More <em>bands</em> make words clearer, fewer sound more robotic. <em>Formant shift</em> makes it bigger or smaller, <em>Release</em> smears it, <em>Sibilance</em> lets the S and T sounds through.</p>`},
       {el:'[data-learn="random-voc"]',t:'Randomize',b:`<p>A new carrier, modulator and voice. Try the drums on the pad for a rhythmic choir. It has its own console channel and is in renders.</p>`}]},
+    clk:{name:'Clocks',sub:'Six clocks at ratios of the main tempo, for polyrhythms across the rig',steps:[
+      {el:'[data-sec="clk"]',t:'Clocks',b:`<p>Six clocks, each a ratio of the main tempo. They all count from the same bar, so a clock at 3:2 and one at 5:4 stay locked together however long the loop runs.</p>`},
+      {el:'[data-unit="clk-3"]',t:'Multiply and divide',b:`<p><em>×</em> speeds the clock up and <em>÷</em> slows it down: 3 × and 2 ÷ ticks three times in two beats. 4 × is 16ths, 1 × and 4 ÷ is once a bar, and 7 × with 8 ÷ drifts against the beat and comes back every two bars. The light blinks on every tick and the line under it shows the clock's tempo.</p>`},
+      {el:'[data-path="clk.clk3.ph"]',t:'Phase shift',b:`<p>Moves the ticks later, by part of one tick. Two voices on the same clock with different shifts play off each other. <em>Mute</em> stops a clock and everything on it.</p>`},
+      {el:'.clkwho',t:'What follows it',b:`<p>Pick <em>Clock 1–6</em> in a sequencer's X or Y clock, the Beat map's <em>Steps on</em>, the arp's <em>Rate</em>, the <em>Note echo</em> time, a Note stream's rate, or the picture's <em>Main</em> or <em>Overlay cuts</em>. Each card lists what it drives. The clocks are also signals on the mod bus, so a modulator or any slider can follow them.</p>`},
+      {el:'[data-learn="random-clk"]',t:'Randomize',b:`<p>New ratios, mostly musical with the odd strange one, and a few of the sequencers and players that are on move onto the clocks. <em>Back to bar 1</em> restarts every clock on the downbeat together.</p>`}]},
     cart:{name:'Cartesian sequencers',sub:'4×4 grids that walk, bounce or follow signals, up to four',steps:[
       {el:'[data-sec="cart"]',t:'Cartesian sequencers',b:`<p>Sixteen steps on a 4×4 grid, each a note in the synth's key, a gate, a mod value and a drum set. Up to four run at once: <em>+ Add a sequencer</em>.</p>`},
       {el:'[data-seq="1"] .cgrid',t:'The pads',b:`<p>${phone?'Tap':'Click'} a pad to switch it on or off. Drag up or down to change its note; set <em>Drag changes</em> to <em>Mod row</em> to draw the mod values instead. The playing step glows.</p>`},
       {el:'[data-path="seq.s1.target"]',t:'Plays',b:`<p>Its own voice, or one of the synth's: <em>drums</em> (each pad gets buttons for the eight drum kit slots: kick, snare, hat, open hat, clap, shaker and two percussion; dragging sets the accent), <em>score lead</em> or <em>pad chords</em>. A voice the sequencer plays stops following the picture.</p>`},
       {el:'[data-path="seq.s1.mode"]',t:'Mode',b:`<p><em>Raster</em> reads row by row, like a 16-step drum machine. <em>X / Y</em> gives each axis its own clock and direction, so the path wanders. <em>Addressed</em> lets two signals pick the cell.</p>`},
-      {el:'[data-path="seq.s1.xclk"]',t:'Clocks',b:`<p>A beat division, or any signal: hits, synth drums, modulators, or another sequencer's gate.</p>`},
+      {el:'[data-path="seq.s1.xclk"]',t:'Clocks',b:`<p>A beat division, one of the six <em>Clocks</em> (so two sequencers can run at 3:2 or 5:4 against each other), or any signal: hits, synth drums, modulators, or another sequencer's gate.</p>`},
       {el:'[data-learn="random-cart-1"]',t:'Randomize',b:`<p>A new pattern, groove, path and sound, and switches it on. <em>Shift+R</em> can bring one in too. Each sequencer's note, gate and mod row show up as sources everywhere.</p>`}]},
     colour:{name:'Keys & colour',sub:'Chroma and threshold keys, video logic, a colour matrix and new looks',steps:[
       {el:'[data-sec="colour"]',t:'Keys & colour',b:`<p>Keys cut holes in the picture and show the <em>overlay source</em> through them, then the picture gets recoloured. Before feedback, the feedback smears the colours again; on top, it's the last word.</p>`},
@@ -11683,7 +11794,7 @@ EM.tour = (function(){
       [/, sound and picture/g,''],[/sound and picture/g,'the picture and the mix']];
     for (const k in T) for (const st of T[k].steps) for (const [a,b] of fix) st.b=st.b.replace(a,b);
   }
-  const PER={ rig:['music','loop','sound','sampler','gran','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
+  const PER={ rig:['music','loop','sound','sampler','gran','clk','cart','players','gen','kit','wcv','phys','keys','poly','spec','voc','pv','bw','space','fx','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','fe','console','char','mixer','record'] };
   if (EM.VIZ) PER.rig=['music','sampler','visuals','pf','fr','key','warp','colour','fstore','mod','combi','morph','rack','console','char','mixer','record'];
   const tours=()=>{ const L=PER.rig.map(k=>T[k]).filter(Boolean); return [L[0],...L.slice(1).sort((a,b)=>a.name.localeCompare(b.name))]; };
   const q=s=>{ let e=null; try { e=document.querySelector(s); } catch(_){} if (e && e.matches('input[type=file]')) e=e.closest('label')||e; return e; };
@@ -11860,7 +11971,7 @@ EM.app = (function(){
     if (VIZ){ // no synth: the sampler, picture, console and modulation take part
       if (t==='sound'){ EM.dice.sampler(); return; }
       if (!['visuals','mix','mod'].includes(t)){ randomTab('visuals'); if (Math.random()<.5) randomTab('mod'); if (Math.random()<.5) EM.dice.console(); if (Math.random()<.4) EM.dice.vmix(); EM.dice.sampler(); return; } }
-    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (S.get('pv.on')||Math.random()<.15)) EM.pv.randomize(); if (EM.bw && (S.get('bw.on')||Math.random()<.1)) EM.bw.randomize(); if (EM.poly && (S.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
+    if (t==='sound'&&EM.AS){ EM.AS.randomize(); if (EM.clocks && Math.random()<.3) EM.clocks.randomize(); if (EM.space) EM.space.randomizeAll(); if (EM.voice && (S.get('wcv.on')||Math.random()<.3)) EM.voice.randomize(); if (EM.phys && (S.get('phys.on')||Math.random()<.3)) EM.phys.randomize(); if (EM.pv && (S.get('pv.on')||Math.random()<.15)) EM.pv.randomize(); if (EM.bw && (S.get('bw.on')||Math.random()<.1)) EM.bw.randomize(); if (EM.poly && (S.get('poly.on')||Math.random()<.3)) EM.poly.randomize(); if (EM.genplay && (S.get('gp.ns.on')||Math.random()<.25)) EM.genplay.randomize(); if (EM.fx && (S.get('dist.on')||S.get('move.on')||Math.random()<.3)) EM.fx.randomize(); if (EM.spec && (S.get('spec.on')||Math.random()<.2)) EM.spec.randomize(); if (EM.players && (EM.players.anyOn()||Math.random()<.3)) EM.players.randomize(); if (EM.kit && Math.random()<.25) EM.kit.randomize(); if (EM.vocoder && (S.get('voc.on')||Math.random()<.15)) EM.vocoder.randomize(); }
     else if (t==='visuals'){ EM.scenes.randomizeVisuals(); if (Math.random()<.3) EM.dice.modules(); if (Math.random()<.3) EM.dice.looks(); if (EM.rack && Math.random()<.2) EM.rack.randomize(); }
     else if (t==='mix'){ EM.dice.console(); EM.dice.vmix(); if (EM.char && Math.random()<.35) EM.char.rand.char(); if (EM.char && Math.random()<.25) EM.char.rand.gate(); }
     else if (t==='mod'){ EM.uiMod.randomizeMods(); EM.uiMod.randomizeLinks(); if (EM.morph && (S.get('morph.on')||Math.random()<.3)) EM.morph.randomize(); }
@@ -11922,7 +12033,7 @@ EM.app = (function(){
     for (const n of S.get('vis.genPool')) EM.sources.addGen(n);
     L.top.append(transport()); EM.tour.init(L.top);
     try {
-    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiFractal.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); if (!VIZ) EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); if (!VIZ) EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount'))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
+    EM.uiVisuals(L.panes.visuals); EM.uiPf.build(L.panes.visuals); EM.uiFractal.build(L.panes.visuals); EM.uiKey.build(L.panes.visuals); EM.uiWarp.build(L.panes.visuals); EM.uiColour.build(L.panes.visuals); EM.uiFstore.build(L.panes.visuals); EM.uiMix(L.panes.mix); if (!VIZ) EM.uiFe.build(L.panes.mix); EM.duck.build(L.panes.mix); EM.uiChar.build(L.panes.mix); EM.uiMod.build(L.panes.mod); EM.combi.build(L.panes.mod); EM.morph.build(document.querySelector('[data-sec="combi"]')); EM.rack.build(L.panes.mod); if (!VIZ) EM.uiFx.build(EM.uiSpace.build(EM.uiBw.build(EM.uiPv.build(EM.uiChar.buildVoc(EM.uiSpec.build(EM.uiPoly.build(EM.uiPhys.build(EM.uiVoice.build(EM.uiKit.build(EM.uiGen.build(EM.uiPlayers.build(EM.uiCart.build(EM.uiClocks.build(EM.uiGran.build(L.panes.sound.querySelector('#smpMount')))))))))))))))); EM.app.perform=live(); L.panes.visuals.prepend(EM.app.perform); EM.dice.mount(); setTimeout(()=>{ EM.dice.mount(); EM.patches.mount(); },400);
     } catch(e){ console.error('[boot]',e); offerFresh(); }
     try { keys(); } catch(e){ console.error(e); } EM.app.initTabs(); EM.loop.start(); setTimeout(EM.output.fit,50); setTimeout(EM.uiMod.renderLinks,300);
     if (imported) toast(imported+' saved scenes from the old rig were imported');
