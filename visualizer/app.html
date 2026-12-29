@@ -6567,9 +6567,18 @@ EM.moods = (function(){
     vapor:{name:'Vaporwave',bpm:[60,85],sc:['major','lydian','dorian'],beat:{x:.35,y:.15,chaos:.05,swing:.2},kit:'Lo-fi tape',energy:.35,slow:2,look:'vhs',
       prefer:['poly.on','move.on','space.tex.on','space.echo.on','gran.on'],avoid:['dist.on','wcv.on'],
       style:{'pl.arp.on':true,'pl.arp.chord':one('seventh','ninth'),'pl.arp.pat':'chord','pl.arp.rate':'1','pl.arp.target':'poly','poly.eng':one('fm','shape'),'poly.alg':'5','poly.att':rr(.05,.3),'poly.rel':rr(.8,2),'move.mode':'chorus','move.depth':rr(.4,.8),'space.echo.wob':rr(.3,.7)}},
-    jungle:{name:'Jungle',bpm:[160,175],sc:['minor','dorian'],beat:{x:.8,y:1,chaos:.4,swing:.05},kit:'Boom bap',energy:.85,slow:1,look:'cassette',
-      prefer:['seq.*','gran.on','space.echo.on','space.tex.on','poly.on'],avoid:['dist.on'],
-      style:{'gp.mut.on':true,'gp.mut.what':'rhythm','gp.mut.every':'2','gp.bass.on':true,'gp.bass.dens':rr(.25,.45),'gp.bass.slide':rr(.4,.7),'gp.bass.oct':rr(0,.2),'pl.rt.on':true,'pl.echo.on':true,'pl.echo.drums':true,'space.echo.fb':rr(.4,.65),'poly.eng':'shape','poly.att':rr(.5,1.2),'poly.rel':rr(1.5,3)}},
+    jungle:{name:'Jungle',bpm:[160,175],sc:['minor','dorian','phrygian'],beat:{x:.82,y:1,chaos:.5,swing:.05},kit:'Jungle breaks',energy:.85,slow:1,look:'cassette',
+      prefer:['seq.*','gp.bass.on','gran.on','space.echo.on','space.tex.on','poly.on'],avoid:['dist.on','wcv.on'],
+      style:{'gp.mut.on':true,'gp.mut.what':'rhythm','gp.mut.every':one('1','2'),'gp.mut.amt':rr(.25,.45),'gp.bass.on':true,'gp.bass.dens':rr(.2,.4),'gp.bass.slide':rr(.45,.8),'gp.bass.oct':0,
+        'pl.rt.on':true,'pl.rt.vel':rr(.3,.55),'pl.echo.on':true,'pl.echo.drums':true,'pl.echo.time':one('0.25','0.3333'),'space.echo.sync':one('0.75','1.5'),'space.echo.fb':rr(.45,.7),'space.echo.mix':rr(.2,.35),
+        'gran.splice':rr(.5,.9),'gran.size':rr(.1,.35),'kit.snare#tune':rr(.15,.35),'kit.hat#tune':rr(.1,.3),'kit.kick#dec':rr(.6,.85),
+        'poly.eng':one('shape','choir'),'poly.att':rr(.6,1.4),'poly.rel':rr(2,3.5),'poly.cut':rr(.3,.5),'space.tex.decay':rr(.7,.9),'space.tex.mix':rr(.25,.4)}},
+    clubanthem:{name:'Club anthem',bpm:[124,130],sc:['minor','major','dorian'],beat:{x:.65,y:0,chaos:0,swing:.04},kit:'909 house',energy:.92,slow:2,look:'vhs',
+      prefer:['seq.*','poly.on','gp.bass.on','space.tex.on','space.echo.on','move.on'],avoid:['wcv.on','spec.on','pv.on','gran.on'],
+      style:{'pl.arp.on':true,'pl.arp.prog':one('0,5,3,4','5,3,0,4','0,4,5,3','0,0,5,5'),'pl.arp.chord':one('triad','sus2','seventh'),'pl.arp.pat':one('chord','chord','up'),'pl.arp.rate':one('0.5','0.25'),'pl.arp.oct':2,'pl.arp.target':'poly','pl.arp.pad':true,
+        'poly.eng':'shape','poly.table':rr(.5,.6),'poly.detune':rr(.75,1),'poly.cut':rr(.6,.85),'poly.res':rr(.1,.3),'poly.att':rr(.002,.01,3),'poly.rel':rr(.3,.7),
+        'gp.bass.on':true,'gp.bass.dens':rr(.6,.85),'gp.bass.slide':0,'gp.bass.oct':rr(.4,.7),'gp.bass.acc':rr(.4,.7),'gp.mut.on':false,
+        'duck.src':'sKick','duck.chs':['poly','phys','gran','spec'],'duck.on':true,'duck.amt':rr(.5,.75),'duck.rel':rr(.3,.45),'duck.pic':rr(.1,.3),'space.echo.sync':'0.75','space.echo.fb':rr(.3,.5),'space.echo.mix':rr(.15,.25),'space.tex.decay':rr(.65,.85),'space.tex.mix':rr(.2,.35),'move.mode':'chorus','move.depth':rr(.3,.5)}},
     freejazz:{name:'Free jazz',bpm:[90,180],sc:['chromatic','dorian','whole tone'],beat:{x:.55,y:.9,chaos:.85,swing:.35},kit:'Jazz',energy:.8,slow:1,look:'vinyl',
       prefer:['poly.on','phys.on','gp.ns.on','wcv.on','space.tex.on'],avoid:['dist.on'],
       style:{'gp.ns.on':true,'gp.ns.walk':rr(.1,.5),'gp.ns.chord':false,'gp.ns.range':rr(8,14,0),'gp.ns.target':one('poly','phys'),'gp.ns.da':rr(.4,.9),'gp.ns.db':rr(.3,.7),'gp.ns.dc':rr(.2,.6),
@@ -6690,7 +6699,7 @@ EM.moods = (function(){
   const FAMOF=k=>/^(ambient|meditative|drone|oceanic|easy|st_(sleep|nap|med|calm|stress|ground))$/.test(k)?'calm'
     :/^(psych|kraut|prog|vapor|trance|deephouse|jazz|st_(lucid|hypna|obe|trance|flow|insight))$/.test(k)?'psych'
     :/^(noise|experimental|idm|glitchhop|micro|concrete|avant|nowave|hardcore|aggressive|jungle|broken)$/.test(k)?'glitch'
-    :/^(techno|electroclash|hiphop|boombap|postpunk|moog|st_(focus|alert))$/.test(k)?'club':'organic';
+    :/^(techno|clubanthem|electroclash|hiphop|boombap|postpunk|moog|st_(focus|alert))$/.test(k)?'club':'organic';
   function visual(k, full){ const F=VFAM[FAMOF(k)], G=EM.GEN&&EM.GEN.GENS; if (!F) return;
     const gp=EM.sources?EM.sources.pool.filter(it=>it.type==='gen'&&!it.vs):[], off=gp.filter(it=>!F.gens.includes(it.name)&&it.name!=='Synth picture').length;
     if (full||(gp.length&&off*2>gp.length)){
@@ -6707,6 +6716,7 @@ EM.moods = (function(){
   const OPTS=Object.assign({none:'No mood (anything goes)',random:'Surprise me'},...Object.entries(M).sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([k,m])=>({[k]:m.name})));
   S.define('fe.mood','none',{label:'Mood',options:OPTS});
   const get=k=>M[k]||null;
+  let duckByMood=false;
   function apply(k, full, bpm, sc){ const m=M[k]; if (!m) return;
     if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=sc&&m.sc.includes(sc)?sc:pick(m.sc); if (m.key!=null) p.key=m.key; S.set('synth.p',p,'fe');
       const en=m.energy, calm=en<.35, noisy=/noise|concrete|micro|experimental|hardcore|nowave|avant|glitch/.test(k);
@@ -6715,6 +6725,7 @@ EM.moods = (function(){
         'arp.wave':pick(calm?['sine','triangle','em-glide','pluck','em-beep']:['square','sawtooth','fm','em-buzz','em-beep','pluck']),
         'drum.kit':pick(en>.6?['analog','tight','boom']:['em-dust','em-sub','analog','tight'])}); S.set('synth.p',p,'fe');
       if (m.kit&&EM.kit&&EM.kit.load) EM.kit.load(m.kit);
+      if (duckByMood&&!('duck.on' in m.style)) set('duck.on',false); duckByMood=!!m.style['duck.on'];   // a mood's sidechain pump leaves with it
       if (!m.beat){ set('pl.bm.on',false); for (let i=1;i<=4;i++) if (S.meta('seq.s'+i+'.on')) set('seq.s'+i+'.on',false); }
       if (m.beat){ const b=m.beat; set('pl.bm.x',b.x); set('pl.bm.y',b.y); set('pl.bm.chaos',b.chaos||0); set('pl.bm.swing',b.swing||0); set('pl.bm.on',true); }
       if (m.look){ set('char.look',m.look); set('char.amt',+r(.4,.75).toFixed(2)); set('char.on',true); } }
@@ -9510,6 +9521,7 @@ EM.kit = (function(){
     'Punk & hardcore':{kick:'kpunk',snare:'spunk',hat:'hpunk',open:'crash',clap:'c909',shaker:'tamb',perc1:'tomhi',perc2:'tomlo'},
     'Arena rock':{kick:'karena',snare:'sarena',hat:'h909',open:'crash',clap:'stomp',shaker:'tamb',perc1:'tomlo',perc2:'tommid'},
     'Boom bap':{kick:'khiphop',snare:'slofi',hat:'hfunk',open:'o909',clap:'snap',shaker:'vinyl',perc1:'wood',perc2:'bongo'},
+    'Jungle breaks':{kick:'kfunk',snare:'sfunk',hat:'hfunk',open:'ride',clap:'srim',shaker:'shaker',perc1:'tomlo',perc2:'srim'},
     'Lo-fi tape':{kick:'kfunk',snare:'slofi',hat:'hjazz',open:'ride',clap:'snap',shaker:'vinyl',perc1:'conga',perc2:'tri'},
     'Latin hand drums':{kick:'kjazz',snare:'srim',hat:'cabasa',open:'ride',clap:'gospel',shaker:'maracas',perc1:'conga',perc2:'agogo'},
     'Sub & lasers':{kick:'ksub',snare:'s909',hat:'h808',open:'o808',clap:'c808',shaker:'shaker',perc1:'laser',perc2:'zap'},
@@ -11866,7 +11878,7 @@ EM.tour = (function(){
       {el:'[data-learn="random-combi"]',t:'Randomize and save',b:`<p>🎲 gives every knob a few controls from all over the rig and every button a device switch. Save a setup as a <em>combi</em> and load it back from the menu. Knobs can be MIDI-learned, moved by Chaos Conductor, or follow a modulator with <em>Assign mod</em>. A control a knob drives leaves any other mod link it had.</p>`}]},
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
-      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle, noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. A mood sets the sound (tempo, scale, drums, the loop's own voices) and the picture: it fills the pool with fitting generative sources, picks a visual preset and cutting speed, and keeps warps and colour looks in its family (calm, psychedelic, glitch, club or organic). It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
+      {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle (chopped breaks and rolling sub), club anthem (big four-on-the-floor stabs, sidechain pump), noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. A mood sets the sound (tempo, scale, drums, the loop's own voices) and the picture: it fills the pool with fitting generative sources, picks a visual preset and cutting speed, and keeps warps and colour looks in its family (calm, psychedelic, glitch, club or organic). It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it downloads when it's done.</p>`},
       {el:'[data-learn="fe-score"]',t:'Score',b:`<p>Turns the piece into a graphic score for musicians who play along live: tempo, key and the notes of the scale at the top, then lettered cues, sections, an energy curve and a lane for every device (line = sounding, ◆ = changes, ramp = glides). A cue sheet below says in words what to play at each letter. Download it as SVG or PNG, print it or save a PDF, or share it from your phone.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
