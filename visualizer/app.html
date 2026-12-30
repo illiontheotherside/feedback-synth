@@ -388,6 +388,12 @@ body.viz label:has(> [data-path="listen.src"]), body.viz .ctl:has([data-path="li
 .clkslot{font-size:12px;padding:6px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .clkslot.on{background:#ff5f3a;color:#111;box-shadow:0 0 8px #ff5f3a}.clkslot.pend{animation:clkpend 1s steps(2) infinite}
 @keyframes clkpend{50%{background:#ff5f3a80}}
+
+/* rescue: ⟳ in the panel title + the card it opens */
+#rescueBtn{float:right;font-size:15px;line-height:1;padding:4px 8px;margin:0 0 0 6px;min-width:0;opacity:.8}
+#rescue{position:fixed;z-index:9600;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));background:#efefe9;color:#111;border-radius:8px;padding:14px;box-shadow:0 10px 40px rgba(0,0,0,.6);font-size:15px}
+#rescue p{margin:0 0 10px} #rescue .sub{font-size:12px;color:#444;margin:10px 0 0}
+#rescue .rbtns{display:flex;flex-wrap:wrap;gap:8px} #rescue button{min-height:44px;padding:8px 12px;font-size:15px}
 </style></head>
 <body>
 <script>
@@ -5948,6 +5954,29 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
   return heardAny ? {fmt:'f32-planar',cfg:ac.cfg,ok:false} : def;
 }
 
+  /* Where a file is written while it is made, when no save picker is open (phones, Safari, Firefox, tests).
+     It used to sit in memory in one piece and be copied twice at the end, which a phone can't do for a long piece:
+     the page ran out of memory and restarted just as the save sheet should open. Now it goes, piece by piece as it is
+     made, to the browser's own storage on the device (OPFS) where that can be written, else into small blobs that the
+     browser keeps outside the page. Either way the page never holds more than a few MB of the file. */
+  async function sink(kind){
+    try { if (navigator.storage && navigator.storage.getDirectory && window.FileSystemFileHandle && 'createWritable' in FileSystemFileHandle.prototype){
+      const dir=await navigator.storage.getDirectory(), fn='em-'+kind+'.mp4'; try{ await dir.removeEntry(fn); }catch(e){}
+      const fh=await dir.getFileHandle(fn,{create:true}), ws=await fh.createWritable();
+      return { where:'disk', target:new Mp4Muxer.FileSystemWritableFileStreamTarget(ws,{chunkSize:4<<20}),
+        async done(){ await ws.close(); return await fh.getFile(); }, async abort(){ try{ await ws.abort(); }catch(e){} try{ await dir.removeEntry(fn); }catch(e){} } }; } } catch(e){}
+    const parts=[]; let size=0; const add=(pos,d)=>{ parts.push({pos,len:d.byteLength,b:new Blob([d])}); size=pos+d.byteLength; };
+    const onData=(data,pos)=>{ const end=pos+data.byteLength;
+      if (pos>size) add(size,new Uint8Array(pos-size));
+      if (pos===size){ add(pos,data); return; }
+      for (const p of parts){ const a=Math.max(pos,p.pos), b=Math.min(end,p.pos+p.len); if (a<b) p.b=new Blob([p.b.slice(0,a-p.pos),data.subarray(a-pos,b-pos),p.b.slice(b-p.pos)]); } // the muxer patches a header
+      if (end>size) add(size,data.subarray(size-pos)); };
+    return { where:'pieces', target:new Mp4Muxer.StreamTarget({onData,chunked:true,chunkSize:4<<20}),
+      async done(){ return new Blob(parts.map(p=>p.b),{type:'video/mp4'}); }, async abort(){ parts.length=0; } };
+  }
+  // leftovers from a render the page didn't live to save
+  setTimeout(async()=>{ try{ const d=await navigator.storage.getDirectory(); for (const n of ['em-render.mp4','em-record.mp4']) try{ await d.removeEntry(n); }catch(e){} }catch(e){} }, 20000);
+
   /* the sound: the track through its strip and the master in an OfflineAudioContext, automation followed frame by frame */
   async function mixTrack(buf, snaps, fps){
     const A=EM.audio, sr=buf.sampleRate, oc=new OfflineAudioContext(2,buf.length,sr);
@@ -5972,16 +6001,19 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     if (window.showSaveFilePicker && !o.noPicker){
       try{ const fh=await showSaveFilePicker({suggestedName:fname, types:[{description:'MP4 video', accept:{'video/mp4':['.mp4']}}]}); writable=await fh.createWritable(); }
       catch(e){ if (e.name==='AbortError'){ say('Render cancelled.'); return; } } }
-    busy=true; cancel=false; ev.dispatchEvent(new Event('busy'));
+    busy=true; cancel=false; ev.dispatchEvent(new Event('busy')); let out=null;
+    // if the page dies mid-render (out of memory on a phone), the next start says so instead of guessing
+    try { localStorage.setItem('em2-rendering',JSON.stringify({t:Date.now(),W,H,fps,qual})); } catch(e){}
     const wasPlaying=EM.track.playing; EM.track.pause(); if (EM.track.micLive) EM.track.micOff(); for (const m of EM.sources.pool) if (m.type==='video') m.el.pause();
     const live=EM.synth&&EM.synth.running; if (live) await EM.synth.go();
     const cv=EM.output.canvas, old=[cv.width,cv.height], rndWas=EM.rnd; let vEnc=null, aEnc=null, ok=false, result=null;
     try{
       say('Decoding audio…');
-      if (noTrack){ const len=+(o.end||0)>0?+o.end:+S.get('rnd.len')||30; buf=new AudioBuffer({length:Math.round(len*48000),numberOfChannels:2,sampleRate:48000}); }
+      // no track: only the length is needed (a silent buffer the length of a 15-minute piece was ~350 MB, plus its mono copy)
+      if (noTrack){ const len=+(o.end||0)>0?+o.end:+S.get('rnd.len')||30, n=Math.round(len*48000); buf={sampleRate:48000,length:n,numberOfChannels:2,duration:n/48000}; }
       if (!buf) buf=await EM.track.decode();
       const sr=buf.sampleRate, dur=buf.duration; let ch=Math.min(2,buf.numberOfChannels);
-      const mono=new Float32Array(buf.length); for (let c=0;c<buf.numberOfChannels;c++){ const d=buf.getChannelData(c); for (let i=0;i<d.length;i++) mono[i]+=d[i]/buf.numberOfChannels; }
+      let mono=null; if (!noTrack){ mono=new Float32Array(buf.length); for (let c=0;c<buf.numberOfChannels;c++){ const d=buf.getChannelData(c); for (let i=0;i<d.length;i++) mono[i]+=d[i]/buf.numberOfChannels; } }
       const t0=Math.max(0,Math.min(dur,+(o.start||0))), t1=Math.max(t0,Math.min(dur,o.end==null||o.end===''?dur:+o.end));
       const f0=Math.round(t0*fps), f1=Math.round(t1*fps), total=f1-f0; if (total<1) throw new Error('Range is empty.');
       const seed=+S.get('rnd.seed')||1;
@@ -5992,7 +6024,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       const syn=new Float32Array(2048);
       const analyse=(an,t,dt)=>{ const end=Math.round(t*sr), ls=S.get('listen.src'), useT=take||ls!=='synth', AN=!take&&EM.audio.isOffline&&EM.audio.offAn, useS=AN&&ls!=='track';
         if (useS) AN.getFloatTimeDomainData(syn);
-        for (let i=0;i<2048;i++){ const k=end-2048+i; wave[i]=(useT&&k>=0&&k<mono.length?mono[k]:0)+(useS?syn[i]:0); }
+        for (let i=0;i<2048;i++){ const k=end-2048+i; wave[i]=(useT&&mono&&k>=0&&k<mono.length?mono[k]:0)+(useS?syn[i]:0); }
         const rms=EM.fft2048(an,wave,sr,2048/sr); an.frame(t*1000,dt,rms,S.get('listen.sens'),S.get('listen.beatSrc')==='synth'&&!!(EM.synth&&EM.synth.running)); };
       let abuf=buf;
       // the rig: a second copy of every instrument in an OfflineAudioContext, stepped frame by frame with the picture
@@ -6003,8 +6035,9 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
       const vc=await pickVideoCodec(W,H,fps,bitrate,qual==='max'); if (!vc) throw new Error('This browser cannot encode video at '+W+'×'+H+'.');
       const ac=await pickAudioCodec(ch); if (!ac) throw new Error('This browser cannot encode audio.');
       const s0=Math.round(t0*sr), s1=Math.round(t1*sr);
-      const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable):new Mp4Muxer.ArrayBufferTarget();
-      const muxer=new Mp4Muxer.Muxer({target, fastStart:writable?false:'in-memory', firstTimestampBehavior:'offset',
+      if (!writable) out=await sink('render');
+      const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable):out.target;
+      const muxer=new Mp4Muxer.Muxer({target, fastStart:false, firstTimestampBehavior:'offset',
         video:{codec:vc.mux,width:W,height:H,frameRate:fps}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
       let encErr=null, aChunks=0, aPeak=0;
       vEnc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m), error:e=>encErr=e}); vEnc.configure(vc.cfg);
@@ -6045,7 +6078,7 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
           // the audio renders between frames: it stops at each frame's time, the frame runs (and plays its notes), then it goes on
           let fErr=null; await doFrame(0); await EM.audio.flush();
           for (let f=1; f<f1; f++) oc.suspend(f/fps).then(async()=>{ try{ if (!fErr){ await doFrame(f); await EM.audio.flush(); } }catch(e){ fErr=e; } oc.resume(); });
-          abuf=await oc.startRendering(); if (fErr) throw fErr; R_.lastAudio=abuf;
+          abuf=await oc.startRendering(); if (fErr) throw fErr; R_.lastAudio=(o.keep||!EM.track.isPhone)?abuf:null;
           say('Encoding the sound…'); await encStart(); await encodeAudio(s1);
         }
       } finally { offBeat(); offOn(); if (oc) EM.audio.exitOffline(); }
@@ -6061,18 +6094,19 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
         hd.setUint32(24,sr,true); hd.setUint32(28,sr*ch*2,true); hd.setUint16(32,ch*2,true); hd.setUint16(34,16,true); w(36,'data'); hd.setUint32(40,wav.byteLength,true);
         EM.save(new Blob([hd,wav],{type:'audio/wav'}), fname.replace(/\.mp4$/i,'')+' - sound.wav'); }
       if (writable){ await writable.close(); say(`Saved ${fname} (${total} frames, ${W}×${H} @ ${fps} fps).`+note,1); }
-      else { const blob=new Blob([target.buffer],{type:'video/mp4'}); result=blob; if (!o.keep) EM.save(blob,fname); say(`Rendered ${fname} (${(blob.size/1e6).toFixed(1)} MB, ${total} frames).`+note,1); }
+      else { const blob=await out.done(); result=blob; if (!o.keep) EM.save(blob,fname); say(`Rendered ${fname} (${(blob.size/1e6).toFixed(1)} MB, ${total} frames).`+note,1); }
       ok=true;
-    } catch(e){ say(e.message==='cancelled'?'Render cancelled.':'Render failed: '+(e.message||e)); if (writable) try{ await writable.abort(); }catch(_){}
+    } catch(e){ say(e.message==='cancelled'?'Render cancelled.':'Render failed: '+(e.message||e)); if (writable) try{ await writable.abort(); }catch(_){} if (out) await out.abort();
     } finally {
       try{ vEnc&&vEnc.state!=='closed'&&vEnc.close(); aEnc&&aEnc.state!=='closed'&&aEnc.close(); }catch(_){}
+      try { localStorage.removeItem('em2-rendering'); } catch(e){}
       EM.audio.exitOffline(); EM.offline.on=false; EM.offline.A=null; EM.offline.an=null; EM.rnd=rndWas; EM.output.resizeTo(old[0],old[1]); EM.output.restoreSize();
       for (const m of EM.sources.pool) if (m.type==='video') m.vt=0; if (EM.editor.L.main) EM.editor.L.fadeStart=performance.now();
       busy=false; ev.dispatchEvent(new Event('busy')); if (live) await EM.synth.go(); else if (wasPlaying && !take) EM.track.play();
     }
     return ok?(result||true):false;
   }
-  return { codec:{pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}, get lastAudio(){ return R_.lastAudio; }, run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
+  return { codec:{pickVideoCodec,pickAudioCodec,probeAudio,mkAD,mkAudioOut}, sink, get lastAudio(){ return R_.lastAudio; }, run, cancel(){ cancel=true; }, get busy(){ return busy; }, on:(t,f)=>ev.addEventListener(t,f), mixTrack };
 })();
 
 /* Record & render panel: the render part */
@@ -6080,7 +6114,7 @@ EM.uiRender = function(){
   const {h,select,button,row,grid}=EM.ui, S=EM.state, R=EM.render;
   const start=h('input',{type:'number',min:0,step:.1,value:0,'aria-label':'Start (s)',style:'width:80px'}), end=h('input',{type:'number',min:0,step:.1,placeholder:'end','aria-label':'End (s)',style:'width:80px'});
   const seed=h('input',{type:'number',value:S.get('rnd.seed'),'aria-label':'Seed',style:'width:80px'}); seed.onchange=()=>S.set('rnd.seed',+seed.value||1);
-  const info=h('p',{class:'sub'},window.showSaveFilePicker?'When you press Render you choose where to save first; the video is written there as it renders.':'The finished video is saved when the render ends.');
+  const info=h('p',{class:'sub'},window.showSaveFilePicker?'When you press Render you choose where to save first; the video is written there as it renders.':'The video is written to the phone\'s storage as it renders, so long pieces fit; when it ends, tap Save.');
   const bar=h('div',{class:'bar'},h('i'));
   const go=button('Render video',()=>R.run({start:start.value,end:end.value}),{class:'primary'}), stop=button('Cancel',()=>R.cancel(),{disabled:true});
   R.on('info',e=>{ info.textContent=e.detail.t; if (e.detail.p!=null) bar.firstChild.style.width=(e.detail.p*100)+'%'; });
@@ -6753,7 +6787,7 @@ EM.hush = (function(){
     for (const p of was) S.set(p,false,'hush'); for (const p of FREEZE) if (S.meta(p)&&S.get(p)) S.set(p,false,'hush');
     if (S.meta('space.echo.fb')&&+S.get('space.echo.fb')>=1) S.set('space.echo.fb',.9,'hush'); }
   function resume(){ if (!saved) return; for (const p of saved) if (S.meta(p)) S.set(p,true,'hush'); saved=null; }
-  return { stop, resume, PATHS };
+  return { stop, resume, forget(){ saved=null; }, PATHS };
 })();
 
 /* ---- ui/controls.js ---- */
@@ -6839,9 +6873,9 @@ EM.recorder = (function(){
     // check the sound encoder with a short test tone (some browsers write silence in one sample format and not another)
     const tone=EM.audio.ctx.createBuffer(ch,sr*1.5,sr); for (let c=0;c<ch;c++){ const d=tone.getChannelData(c); for (let i=0;i<d.length;i++) d[i]=.3*Math.sin(i*2*Math.PI*220/sr); }
     const PR=await probeAudio(ac,tone,0,tone.length,ch,sr);
-    const target=new Mp4Muxer.ArrayBufferTarget();
-    const muxer=new Mp4Muxer.Muxer({target, fastStart:'in-memory', firstTimestampBehavior:'offset', video:{codec:'avc',width:W,height:H,frameRate:FPS}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
-    const L={muxer, target, err:null, frames:0, dropped:0, aPos:0, lastKey:-1e9, t0:performance.now(), W, H};
+    const out=await EM.render.sink('record'), target=out.target; // written as it is made, not kept in memory (long takes on phones)
+    const muxer=new Mp4Muxer.Muxer({target, fastStart:false, firstTimestampBehavior:'offset', video:{codec:'avc',width:W,height:H,frameRate:FPS}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
+    const L={muxer, target, out, err:null, frames:0, dropped:0, aPos:0, lastKey:-1e9, t0:performance.now(), W, H};
     L.vEnc=new VideoEncoder({output:(c,m)=>{ try{ muxer.addVideoChunk(c,m); }catch(e){ L.err=e; } }, error:e=>L.err=e}); L.vEnc.configure(vc.cfg);
     L.aEnc=new AudioEncoder({output:mkAudioOut(muxer,ac,ch,sr), error:e=>L.err=e}); L.aEnc.configure(PR.cfg);
     L.tap=EM.audio.newTap((l,r)=>{ if (L.err || L.aEnc.state!=='configured') return; const n=l.length, src={getChannelData:c=>c?r:l};
@@ -6865,8 +6899,8 @@ EM.recorder = (function(){
     try{ L.grab(true); }catch(e){ console.warn(e); } // fill the last slots up to now, so the picture runs as long as the sound
     ev.dispatchEvent(new Event('change')); EM.ui.toast('Finishing the video…');
     try{ await L.tap.stop(); await L.vEnc.flush(); await L.aEnc.flush(); if (L.err) throw L.err; L.muxer.finalize();
-      EM.save(new Blob([L.target.buffer],{type:'video/mp4'}), fname('mp4'));
-    } catch(e){ EM.ui.toast('Recording failed: '+(e.message||e)); console.error(e); }
+      EM.save(await L.out.done(), fname('mp4'));
+    } catch(e){ EM.ui.toast('Recording failed: '+(e.message||e)); console.error(e); L.out.abort(); }
     finally { try{ L.vEnc.state!=='closed'&&L.vEnc.close(); L.aEnc.state!=='closed'&&L.aEnc.close(); }catch(_){} ev.dispatchEvent(new Event('change')); }
   }
   async function startVideo(){
@@ -6907,7 +6941,7 @@ EM.recorder = (function(){
 EM.save = (function(){
   const q=[]; let showing=false;
   async function next(){ if (showing||!q.length) return; const {blob,name}=q[0];
-    const file=new File([blob],name,{type:blob.type});
+    const file=new File([blob],name,{type:blob.type||(/\.mp4$/i.test(name)?'video/mp4':/\.wav$/i.test(name)?'audio/wav':'')});
     if (EM.track && EM.track.isPhone && navigator.canShare && navigator.canShare({files:[file]})){
       showing=true; EM.ui.saveToast(name, async()=>{ try { await navigator.share({files:[file]}); } catch(e){} q.shift(); showing=false; next(); }, q.length); return; }
     q.shift(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),60000); next(); }
@@ -11693,6 +11727,7 @@ EM.tour = (function(){
       {el:'[data-unit="midi-clock"]',t:'MIDI clock',b:`<p><em>Follow MIDI clock</em> takes the tempo, Start and Stop from your DAW or drum machine. <em>Send MIDI clock</em> sends the rig's tempo out. With <em>Program Change → scenes</em>, program 1 recalls your first scene (your own come first, then the built-in ones, such as the new <em>Tape and microsound</em> group).</p>`},
       {el:'[data-learn="cut-main"]',t:'Perform',b:`<p>Cut by hand, tap the tempo, hold <em>Flash</em>. <em>MIDI learn</em> maps any slider or these buttons to a knob or pad on your controller; <em>Assign mod</em> lets a sound, picture or modulator move any slider. <em>Panel lettering</em> (with its 🎲) changes the rig's fonts.</p>`},
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
+      {el:'#rescueBtn',t:'If it gets stuck',b:`<p><em>⟳</em> is the way out when the rig gets slow or stuck, handy on a phone where there is no reload button: <em>Start light</em> keeps your settings but turns off the loop, the self-playing devices and all but two looks; <em>Start fresh</em> sets your settings aside (one tap brings them back); <em>Refresh</em> reloads. Scenes, patches and saved media are never touched. If the picture crawls for a while, or the rig froze last time, it offers this by itself.</p>`},
       {el:'#stage',t:'That’s it',b:`<p>The other tours show each part in detail. The <em>Tour</em> button at the top brings this menu back.</p>`}]},
     loop:{name:'The loop',sub:'Sound and picture playing each other',steps:[
       {el:'#goBtn',t:'Start the loop',b:`<p>Two instruments wired into each other: a synth that plays a picture, and visuals that listen. <em>Start the loop</em> starts both${phone?'':' (Space)'}. Stopping it silences every device that plays by itself; starting again brings them back.${phone?' <em>Phone saver</em> (in Perform, on by default on phones) runs the picture at 30 frames a second and half size and keeps at most 3 self-playing sound devices on at once, so the phone stays cooler and the sound smooth; renders keep full size and quality.':''}</p>`},
@@ -11879,7 +11914,7 @@ EM.tour = (function(){
     fe:{name:'Chaos Conductor',sub:'Play the whole rig like a player, step by step',steps:[
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
       {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle (chopped breaks and rolling sub), club anthem (big four-on-the-floor stabs, sidechain pump), noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. A mood sets the sound (tempo, scale, drums, the loop's own voices) and the picture: it fills the pool with fitting generative sources, picks a visual preset and cutting speed, and keeps warps and colour looks in its family (calm, psychedelic, glitch, club or organic). It sets the tempo, scale, drum kit and character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
-      {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it downloads when it's done.</p>`},
+      {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it is written to the phone's storage as it renders, instead of being held in memory, so long pieces no longer vanish at the end; when it's done, tap <em>Save</em>.</p>`},
       {el:'[data-learn="fe-score"]',t:'Score',b:`<p>Turns the piece into a graphic score for musicians who play along live: tempo, key and the notes of the scale at the top, then lettered cues, sections, an energy curve and a lane for every device (line = sounding, ◆ = changes, ramp = glides). A cue sheet below says in words what to play at each letter. Download it as SVG or PNG, print it or save a PDF, or share it from your phone.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
@@ -11912,7 +11947,7 @@ EM.tour = (function(){
     record:{name:'Record & render',sub:'Save a video or WAV',steps:[
       {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp, at a steady 60 frames a second so it drops straight into Premiere or any editor in sync with the sound; for the cleanest file use Render below.</p>`},
       {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
-      {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files.</p>`},
+      {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files. On a phone, very long renders at Full HD or 4K can still be too much for its memory; HD at High is the safe choice.</p>`},
       {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
   };
   if (EM.VIZ){ // the Visualizer: no synth, so its own quick start and no synth in the words of the other tours
@@ -11926,6 +11961,7 @@ EM.tour = (function(){
       {el:'.tab[data-tab="sound"]',t:'Sampler',b:`<p>Chop a clip or a song into slices at its hits and let your track play them, picture and sound. Each slot gets its own channel on the console.</p>`},
       {el:'.tabs',t:'The tabs',b:`<p><em>Visuals</em> the looks and effects, <em>Sampler</em> up to six slots, <em>Mod</em> modulators that move anything, <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
       {el:'#recVid',t:'5 · Make the video',b:`<p><em>Record video</em> captures what you see and hear, live. Further down, <em>Render video</em> makes a clean, full-quality MP4 of your track frame by frame, ready to post.</p>`},
+      {el:'#rescueBtn',t:'If it gets stuck',b:`<p><em>⟳</em> is the way out when the rig gets slow or stuck, handy on a phone where there is no reload button: <em>Start light</em> keeps your settings but turns off the loop, the self-playing devices and all but two looks; <em>Start fresh</em> sets your settings aside (one tap brings them back); <em>Refresh</em> reloads. Scenes, patches and saved media are never touched. If the picture crawls for a while, or the rig froze last time, it offers this by itself.</p>`},
       {el:'#stage',t:'That’s it',b:`<p>Made by Electric Mountain, Reality Engineers. The other tours show each part in detail; the <em>Tour</em> button at the top brings this menu back.</p>`}]};
     const fix=[[/, each synth voice,/g,','],[/the synth's picture, /g,''],[/ \(synth, sampler, mic\)/g,' (track, sampler, mic)'],[/, the synth's notes and drums\)/g,', kick, hats and tone taken from your track)'],
       [/ Put it back in the pool and the synth samples itself\./g,' Put it back in the pool and the rig samples itself.'],[/<em>Picture<\/em> modes let the synth's eyes play them[^<]*\./g,''],
@@ -12071,6 +12107,25 @@ EM.app = (function(){
       grid(slider('vis.master'), select('vis.size',{options:{'1280x720':'16:9 · 1280×720','1920x1080':'16:9 · 1920×1080','1080x1080':'1:1 · 1080×1080 (feed)','1080x1920':'9:16 · 1080×1920 (Reels/TikTok/Shorts)','1080x1350':'4:5 · 1080×1350 (IG portrait)'}})),
       row(phone?null:button('Open output window',()=>{ if (!EM.output.openPopup()) toast('Allow pop-ups to open the output window'); }), button('Fullscreen',fullscreen), button('Hide panel',()=>S.set('ui.hidden',true))));
   }
+  /* Rescue: when the rig gets stuck on a phone. ⟳ at the top of the panel always offers Refresh, Start light and Start fresh;
+     the rig offers them by itself when the picture crawls for several seconds, and at the next start after it froze. */
+  function lighten(){ const sy=EM.synth;
+    try { if (EM.fe&&EM.fe.playing) EM.fe.stop(); } catch(e){}
+    try { if (sy&&sy.running) sy.go(); } catch(e){}
+    if (EM.hush){ for (const p of EM.hush.PATHS) if (S.meta(p)&&S.get(p)) S.set(p,false); EM.hush.forget(); }
+    for (const p of ['space.echo.freeze','spec.freeze','gran.freeze']) if (S.meta(p)&&S.get(p)) S.set(p,false);
+    S.set('ui.saver','on');
+    const pool=S.get('vis.genPool')||[]; if (pool.length>2){ let keep=pool.filter(n=>!/particle|fractal/i.test(n)).slice(0,2); if (!keep.length) keep=pool.slice(0,1); S.set('vis.genPool',keep); if (EM.sources.syncGens) EM.sources.syncGens(keep); }
+    toast('Lighter now: the loop and self-playing devices are off, Phone saver is on and two looks are left. Bring things back one at a time.',7000); }
+  const startFresh=()=>location.replace(location.pathname+'?safe');
+  // a card whose buttons act on touch-down and don't let that touch wake the sound (waking it is what can freeze a phone)
+  function rescueCard(msg, extra){ const old=document.getElementById('rescue'); if (old) old.remove();
+    const b=(t,fn,cls)=>{ const x=h('button',{class:cls||''},t); x.addEventListener('pointerdown',e=>{ e.stopPropagation(); e.preventDefault(); card.remove(); fn(); }); x.addEventListener('keydown',e=>e.stopPropagation()); return x; };
+    const card=h('div',{id:'rescue',role:'alertdialog'}, h('p',{},msg),
+      h('div',{class:'rbtns'}, b('Start light',lighten,'primary'), b('Start fresh',startFresh), b('Refresh',()=>location.reload()), ...(extra||[]).map(([t,fn])=>b(t,fn)), b('Close',()=>{})),
+      h('p',{class:'sub'},'Start light keeps your settings but turns off the loop, the self-playing devices and all but two looks, with Phone saver on. Start fresh sets your settings aside (one tap brings them back). Refresh reloads the page. Your scenes, patches and saved media are never touched.'));
+    card.addEventListener('pointerdown',e=>e.stopPropagation()); document.body.append(card); return card; }
+  EM.rescue={ lighten, startFresh, card:rescueCard };
   let saving=false;
   async function saveAll(typed){ if (saving) return; saving=true; const cur=EM.scenes.current, mine=cur&&!EM.scenes.all().find(s=>s.builtin&&s.name===cur);
     const name=(typed||'').trim()||(mine?cur:(cur?cur:'My scene'));
@@ -12081,7 +12136,7 @@ EM.app = (function(){
   function layout(){
     const tabs=h('div',{class:'tabs',role:'tablist'}), panes={};
     for (const k in TABN){ panes[k]=h('div',{class:'pane',id:'tab-'+k,role:'tabpanel','data-tab':k}); }
-    const panel=h('aside',{id:'panel'}, h('h1',{},'Electric Mountain ',h('span',{id:'viewName'},NAME)), h('div',{id:'top'}), tabs, ...Object.values(panes));
+    const panel=h('aside',{id:'panel'}, h('h1',{},'Electric Mountain ',h('span',{id:'viewName'},NAME), h('button',{id:'rescueBtn',title:'Stuck or slow? Refresh, start light or start fresh','aria-label':'Refresh or reset',onclick:()=>rescueCard('Stuck or slow? Pick one:')},'⟳')), h('div',{id:'top'}), tabs, ...Object.values(panes));
     const stage=h('main',{id:'stage'}, h('canvas',{id:'out',width:1280,height:720}), h('div',{id:'hud'}), h('button',{id:'showPanel',onclick:()=>S.set('ui.hidden',false),'aria-label':'Show panel'},'☰'));
     document.body.append(panel, stage);
     S.on('ui.hidden',v=>document.body.classList.toggle('nopanel',!!v));
@@ -12150,6 +12205,21 @@ EM.app = (function(){
     let offered=false; const offerFresh=()=>{ if (offered||fresh) return; offered=true; setTimeout(()=>{ const bar=h('div',{id:'savetoast',role:'alert'}, h('span',{},'Something in your saved settings stopped part of the rig from loading.'),
         h('button',{onclick:()=>{ try { const s=localStorage.getItem('em2-settings'); if (s) localStorage.setItem('em2-settings-backup',s); localStorage.removeItem('em2-settings'); } catch(e){} location.replace(location.pathname); }},'Start fresh (scenes and patches are kept)'),
         h('button',{onclick:()=>bar.remove()},'Ignore')); document.body.append(bar); }, 600); };
+    /* Freeze watch. While the rig is up, 'em2-alive' is set; going to the background or closing while it still answers
+       clears it. Still set at the next start = it froze (iPhone: swiped away while stuck) or the page crashed.
+       The old safe start only looked at the first 3 seconds, before the first tap starts the sound, so it missed this. */
+    const ALIVE='em2-alive'; let prevAlive=null, rend=null;
+    try { prevAlive=localStorage.getItem(ALIVE); rend=localStorage.getItem('em2-rendering'); localStorage.removeItem('em2-rendering'); localStorage.setItem(ALIVE,String(Date.now())); } catch(e){}
+    const answers=()=>EM.loop.frame>8&&EM.loop.stats.fps>=4;
+    const bye=()=>{ if (answers()) try { localStorage.removeItem(ALIVE); } catch(e){} };
+    addEventListener('pagehide',bye); document.addEventListener('visibilitychange',()=>{ if (document.hidden) bye(); else try { localStorage.setItem(ALIVE,String(Date.now())); } catch(e){} });
+    if (rend) setTimeout(()=>{ let r={}; try { r=JSON.parse(rend); } catch(e){}
+      toast('Your last render was too much for the phone, so the page restarted before it could save. Renders now go to the phone’s storage as they are made, so try again. If it happens again, pick a smaller size or Good quality in Record & render.',12000); }, 900);
+    else if (prevAlive&&!fresh) setTimeout(()=>rescueCard('Last time the rig froze or closed while it was stuck. How do you want to start?',[['Start as before',()=>{}]]), 700);
+    // live: the picture crawling for 8 seconds offers the same way out
+    let slow=0, offeredAt=-1e9; setInterval(()=>{ if (document.hidden||(EM.offline&&EM.offline.on)||EM.loop.frame<30){ slow=0; return; }
+      const f=EM.loop.stats.fps; slow=f>0&&f<5?slow+1:0;
+      if (slow>=8&&performance.now()-offeredAt>120000&&!document.getElementById('rescue')){ offeredAt=performance.now(); slow=0; rescueCard('The rig is struggling on this device. Make it lighter?'); } }, 1000);
     const early=e=>{ if (performance.now()<15000) offerFresh(); }; addEventListener('error',early); setTimeout(()=>removeEventListener('error',early),15000);
     document.body.classList.toggle('phone',phone);
     for (const id of ['track','mic']) S.define('mix.ch.'+id, EM.audio.P0(), {label:id});
