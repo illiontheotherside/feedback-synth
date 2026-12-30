@@ -12115,7 +12115,7 @@ EM.app = (function(){
     const b=(t,fn,cls)=>{ const x=h('button',{class:cls||''},t); x.addEventListener('pointerdown',e=>{ e.stopPropagation(); e.preventDefault(); card.remove(); fn(); }); x.addEventListener('keydown',e=>e.stopPropagation()); return x; };
     const card=h('div',{id:'rescue',role:'alertdialog'}, h('p',{},msg),
       h('div',{class:'rbtns'}, b('Start light',lighten,'primary'), b('Start fresh',startFresh), b('Refresh',()=>location.reload()), ...(extra||[]).map(([t,fn])=>b(t,fn)), b('Close',()=>{})),
-      h('p',{class:'sub'},'Start light keeps your settings but turns off the loop, the self-playing devices and all but two looks, with Phone saver on. Start fresh sets your settings aside (one tap brings them back). Refresh reloads the page. Your scenes, patches and saved media are never touched.'));
+      h('p',{class:'sub'},'Start light keeps your settings but turns off the loop, the self-playing devices and all but two looks, with Phone saver on. Start fresh sets your settings aside (one tap brings them back). Refresh reloads the page. Your scenes, patches and saved media are never touched. Version: 2026-12-30b.'));
     card.addEventListener('pointerdown',e=>e.stopPropagation()); document.body.append(card); return card; }
   EM.rescue={ lighten, startFresh, card:rescueCard };
   let saving=false;
