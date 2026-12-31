@@ -6471,7 +6471,7 @@ EM.fe = (function(){
     else if (mv.t==='patch'){ const [sec,nm]=String(mv.k).split('::'); if (EM.patches) EM.patches.load(sec,nm); }
     else if (mv.t==='on') power(mv.k,true); else if (mv.t==='off') power(mv.k,false); else if (mv.t==='tog') power(mv.k,!isOn(mv.k));
     else if (mv.t==='press') press(mv.k);
-    else if (mv.t==='mood'){ if (EM.moods) EM.moods.apply(mv.k, !!mv.full, mv.bpm, mv.sc, mv.at); }
+    else if (mv.t==='mood'){ if (EM.moods) EM.moods.apply(mv.k, !!mv.full, mv.bpm, mv.sc, mv.at, mv.sec); }
     else if (mv.t==='set'){ if (mv.glide){ const a=+read(mv.k); if (isFinite(a)) glides.push({k:mv.k,a,b:+mv.v}); } else write(mv.k,+mv.v); }
     fired.push(mv); } catch(e){ console.warn('final edit move',mv,e); } }
   /* a player's own touch: re-roll something that's playing, cut, or push the frame store */
@@ -6553,9 +6553,9 @@ EM.fe = (function(){
     P.push({len:'2',prob:1,moves:[{t:'off',k:'loop'}, ...snd.slice(0,1).map(([k])=>({t:'off',k}))]});
     tag('Outro');
     if (MD){   // the mood: set up at the top, re-asserted after every step's dice; calm moods drop the cuts and take longer steps
-      for (const st of P){ if (MD.energy<.35) st.moves=st.moves.filter(m=>m.k!=='cut-main'); if (!MD.beat) st.moves=st.moves.filter(m=>!/^random-cart|^seq\./.test(m.k)||m.t==='off'); st.moves.push({t:'mood',k:mood});
+      for (const st of P){ if (MD.energy<.35) st.moves=st.moves.filter(m=>m.k!=='cut-main'); if (!MD.beat) st.moves=st.moves.filter(m=>!/^random-cart|^seq\./.test(m.k)||m.t==='off'); st.moves.push({t:'mood',k:mood,sec:st.sec});
         if (dur==='auto'&&MD.slow!==1) st.len=String(Math.max(1,Math.min(16,(+st.len)*MD.slow))); }
-      P[0].moves.unshift({t:'mood',k:mood,full:true,bpm:mBpm,sc:MD.sc[Math.floor(Math.random()*MD.sc.length)]});
+      { const mf={t:'mood',k:mood,full:true,bpm:mBpm,sc:MD.sc[Math.floor(Math.random()*MD.sc.length)]}, si=P[0].moves.findIndex(m=>m.t==='scene'); P[0].moves.splice(si+1,0,mf); }
       // where each step sits in the piece (0 = top, 1 = end), for moods with an arc (Oceanic bliss swells to a climax and releases)
       if (MD.arc){ const tot=P.reduce((a,st)=>a+(+st.len||0),0)||1; let acc=0; for (const st of P){ const at=+(acc/tot).toFixed(3); acc+=(+st.len||0); for (const m of st.moves) if (m.t==='mood') m.at=at; } } }
     for (const st of P) st.moves=st.moves.filter(m=>!skipped(m));
@@ -6883,10 +6883,11 @@ EM.moods = (function(){
   const BUILD=t=>{ const e=t<.85?Math.pow(t/.85,1.2):Math.max(.3,1-(t-.85)/.15*.7), L=(a,b)=>+(a+(b-a)*e).toFixed(3);
     return {'poly.cut':L(.28,.75),'poly.level':L(.5,.85),'pl.arp.level':L(.45,1),'gran.dens':L(.35,.9),'space.echo.mix':L(.2,.4),'move.depth':L(.4,.85)}; };
   for (const k of ['ambient','drone','postrock','kraut','meditative']) M[k].arc=BUILD;
-  function apply(k, full, bpm, sc, at){ const m=M[k]; if (!m) return;
+  function apply(k, full, bpm, sc, at, sec){ const m=M[k]; if (!m) return;
     if (full){ const p=Object.assign({},S.raw('synth.p')); p.bpm=bpm||Math.round(r(m.bpm[0],m.bpm[1])); p.scale=sc&&m.sc.includes(sc)?sc:pick(m.sc); if (m.key!=null) p.key=m.key; S.set('synth.p',p,'fe');
       const en=m.energy, calm=en<.35, noisy=/noise|concrete|micro|experimental|hardcore|nowave|avant|glitch/.test(k);
-      Object.assign(p,{'drum.on':!!m.beat&&Math.random()<.35+en*.4, 'pad.on':true, 'arp.on':m.beat?Math.random()<.5+en*.4:Math.random()<.35, 'noise.on':noisy||Math.random()<.1, 'spec.on':calm&&Math.random()<.4,
+      const own=!!(m.style['pl.arp.on']||m.style['gp.ns.on']);   // the mood brings its own parts: the loop's score arp and noise stay out
+      Object.assign(p,{'drum.on':!!m.beat&&Math.random()<.35+en*.4, 'pad.on':!(m.style['pl.arp.pad']===false), 'arp.on':own?false:m.beat?Math.random()<.5+en*.4:Math.random()<.35, 'noise.on':noisy||(!own&&Math.random()<.1), 'spec.on':calm&&Math.random()<.4,
         'pad.wave':pick(calm?['sine','triangle','em-octave','em-hollow','em-dark']:['sawtooth','square','em-dark','em-octave','triangle']),
         'arp.wave':pick(calm?['sine','triangle','em-glide','pluck','em-beep']:['square','sawtooth','fm','em-buzz','em-beep','pluck']),
         'drum.kit':pick(en>.6?['analog','tight','boom']:['em-dust','em-sub','analog','tight'])}); S.set('synth.p',p,'fe');
@@ -6902,7 +6903,21 @@ EM.moods = (function(){
     illi(k, m, full);
     try { visual(k, full); } catch(e){ console.error('[mood visual]',e); }
     if (m.arc) for (const [p,v] of Object.entries(m.arc(at==null?(full?0:.5):+at))) set(p,v);   // where the piece is on the mood's arc
-    for (const a of m.avoid) if (!a.endsWith('*')) set(a,false); }
+    for (const a of m.avoid) if (!a.endsWith('*')) set(a,false);
+    core(k, m, full, sec); }
+  /* what the mood says it plays has to be on: the drums, the voice the chords and note streams play, the sequencer the bassline
+     lives in. Asserted at the top and after every step, except in the break and the outro, which strip the piece down on purpose. */
+  function core(k, m, full, sec){ if (!full && (sec==='Break'||sec==='Outro')) return;
+    const on=p=>{ if (S.meta(p)&&!S.get(p)) S.set(p,true,'fe'); }, VOICE={poly:'poly.on',phys:'phys.on',voice:'wcv.on'};
+    if (m.beat){ on('pl.bm.on'); if (+S.get('kit.level')<.9) set('kit.level',.95); if (+S.get('pl.bm.level')<.85) set('pl.bm.level',.95); }
+    if (S.get('pl.arp.on')&&VOICE[S.get('pl.arp.target')]) on(VOICE[S.get('pl.arp.target')]);
+    if (S.get('gp.ns.on')&&VOICE[S.get('gp.ns.target')]) on(VOICE[S.get('gp.ns.target')]);
+    if (S.get('gp.bass.on')){ const b='seq.s'+(S.get('gp.bass.seq')||'4'); if (full){ S.set('gp.bass.on',false,'fe'); S.set('gp.bass.on',true,'fe'); } on(b+'.on');
+      if (full){ set(b+'.level',m.beat?1.05:.85); if (/^(jungle|hiphop|boombap|deephouse|broken|jazz|easy|yacht)$/.test(k)) set(b+'.wave','triangle'); } }
+    // balance: with a beat, the drums and bass lead and the pads sit back
+    if (full&&m.beat&&!('poly.level' in m.style)&&+S.get('poly.level')>.5) set('poly.level',+r(.4,.5).toFixed(2));
+    if (m.style['wcv.drone']) on('wcv.on'); }
+
   /* order the compose device list: the mood's favourites first, its avoided ones out */
   function devs(k, list){ const m=M[k]; if (!m) return list; const hit=(key,pat)=>pat.endsWith('*')?key.startsWith(pat.slice(0,-1)):key===pat;
     const kept=list.filter(([key])=>!m.avoid.some(a=>hit(key,a))); const rank=key=>{ const i=m.prefer.findIndex(pt=>hit(key,pt)); return i<0?99:i+Math.random()*1.5; };
