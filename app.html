@@ -5857,6 +5857,12 @@ EM.render = (function(){ const R_={};
   S.define('rnd.len','30',{label:'Length without a track',scene:false,options:{'15':'15 s','30':'30 s','60':'1 min','120':'2 min','300':'5 min'}});
   S.define('rnd.sound','track',{label:'Sound',scene:false,options:{track:'The rig: track + every instrument playing (exact)',take:'Live take (everything you hear + mic)'}});
   S.define('rnd.seed',1,{label:'Seed',scene:false});
+  // Spotify Canvas: 9:16, 720-1080 px tall, 3-8 s, MP4 (no sound: Spotify plays the song under it), a loop
+  S.define('cnv.size','1080x1920',{label:'Canvas size',scene:false,options:{'1080x1920':'1080×1920 (best)','720x1280':'720×1280 (quicker)'}});
+  S.define('cnv.len','8',{label:'Canvas length',scene:false,options:{'3':'3 s','4':'4 s','5':'5 s','6':'6 s','7':'7 s','8':'8 s (max)'}});
+  S.define('cnv.loop','fade',{label:'Loop',scene:false,options:{fade:'Seamless',rebound:'Rebound',cut:'Hard cut'}});
+  S.define('cnv.from','loud',{label:'Which part',scene:false,options:{loud:'Liveliest part',start:'From Range start'}});
+  const CNV_FADE=1; // seconds of the seamless loop's crossfade
   let cancel=false, busy=false; const ev=new EventTarget(); const say=(t,p)=>ev.dispatchEvent(new CustomEvent('info',{detail:{t,p}}));
   function seeded(s){ let a=s>>>0||1; return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
   const fmt=s=>!isFinite(s)?'–':s>=60?Math.floor(s/60)+'m '+Math.round(s%60)+'s':Math.round(s)+'s';
@@ -5986,9 +5992,10 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     const take=S.get('rnd.sound')==='take'; let buf=take?EM.recorder.take:null;
     if (take && !buf){ say('Record a live take first (Record › Live take).'); return; }
     const noTrack=!take && !EM.track.file;
-    const [W,H]=S.get('rnd.size').split('x').map(Number), fps=+S.get('rnd.fps'), qual=S.get('rnd.quality'), bitrate=Math.min(120e6,Math.round(W*H*fps*(BPP[qual]||BPP.high)));
+    const cvs=o.canvas?{len:+S.get('cnv.len')||8, loop:S.get('cnv.loop'), from:S.get('cnv.from')}:null;
+    let [W,H]=S.get(cvs?'cnv.size':'rnd.size').split('x').map(Number), fps=cvs?30:+S.get('rnd.fps'); const qual=cvs&&S.get('rnd.quality')==='good'?'high':S.get('rnd.quality'), bitrate=Math.min(cvs?16e6:120e6,Math.round(W*H*fps*(BPP[qual]||BPP.high))); // a Canvas plays small on a phone: 16 Mbps is plenty and keeps the upload light
     const base=take?'live take':noTrack?'electric mountain':EM.track.file.name.replace(/\.[^.]+$/,'').replace(/[^\w\- ]+/g,'').trim()||'visuals';
-    const nm=(S.get('rec.name')==='electric-mountain'?'':S.get('rec.name')||'').replace(/\.mp4$/i,'').replace(/[\\/:*?"<>|]+/g,'').trim(), fname=(nm||`${base} - visuals ${W}x${H} ${fps}fps`)+'.mp4';
+    const nm=(S.get('rec.name')==='electric-mountain'?'':S.get('rec.name')||'').replace(/\.mp4$/i,'').replace(/[\\/:*?"<>|]+/g,'').trim(), fname=(nm||(cvs?`${base} - spotify canvas ${cvs.len}s`:`${base} - visuals ${W}x${H} ${fps}fps`))+'.mp4';
     let writable=null;
     if (window.showSaveFilePicker && !o.noPicker){
       try{ const fh=await showSaveFilePicker({suggestedName:fname, types:[{description:'MP4 video', accept:{'video/mp4':['.mp4']}}]}); writable=await fh.createWritable(); }
@@ -6002,12 +6009,24 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
     try{
       say('Decoding audio…');
       // no track: only the length is needed (a silent buffer the length of a 15-minute piece was ~350 MB, plus its mono copy)
-      if (noTrack){ const len=+(o.end||0)>0?+o.end:+S.get('rnd.len')||30, n=Math.round(len*48000); buf={sampleRate:48000,length:n,numberOfChannels:2,duration:n/48000}; }
+      if (noTrack){ const len=cvs?Math.max(0,+o.start||0)+CNV_FADE+cvs.len+.5:+(o.end||0)>0?+o.end:+S.get('rnd.len')||30, n=Math.round(len*48000); buf={sampleRate:48000,length:n,numberOfChannels:2,duration:n/48000}; }
       if (!buf) buf=await EM.track.decode();
       const sr=buf.sampleRate, dur=buf.duration; let ch=Math.min(2,buf.numberOfChannels);
       let mono=null; if (!noTrack){ mono=new Float32Array(buf.length); for (let c=0;c<buf.numberOfChannels;c++){ const d=buf.getChannelData(c); for (let i=0;i<d.length;i++) mono[i]+=d[i]/buf.numberOfChannels; } }
-      const t0=Math.max(0,Math.min(dur,+(o.start||0))), t1=Math.max(t0,Math.min(dur,o.end==null||o.end===''?dur:+o.end));
-      const f0=Math.round(t0*fps), f1=Math.round(t1*fps), total=f1-f0; if (total<1) throw new Error('Range is empty.');
+      let t0=Math.max(0,Math.min(dur,+(o.start||0))), t1=Math.max(t0,Math.min(dur,o.end==null||o.end===''?dur:+o.end));
+      if (cvs){ const L=Math.min(cvs.len,dur), pre=cvs.loop==='fade'?Math.min(CNV_FADE,Math.max(0,dur-L)):0;
+        if (cvs.from==='loud' && mono){ // the liveliest stretch: highest loudness over the clip's length, 1/4 s steps
+          const win=Math.round(L*sr), hop=Math.round(sr/4); let best=t0, bv=-1;
+          for (let p=Math.round(pre*sr); p+win<=mono.length; p+=hop){ let e=0; for (let i=p;i<p+win;i+=32) e+=mono[i]*mono[i]; if (e>bv){ bv=e; best=p/sr; } }
+          t0=best; }
+        t0=Math.max(pre,Math.min(dur-L,t0)); t1=t0+L; }
+      const f0=Math.round(t0*fps), total0=Math.round(t1*fps)-f0, f1=cvs&&cvs.loop==='rebound'?f0+Math.round(total0/2)+1:f0+total0, total=f1-f0; if (total<1) throw new Error('Range is empty.');
+      // Canvas loops: the seamless one fades its last second into the second just before the start (rendered first and kept
+      // as JPEG stills, a few MB); the rebound one keeps every frame it plays forward and then plays them back.
+      const cvP=cvs&&cvs.loop==='fade'?Math.min(Math.round(CNV_FADE*fps),f0,Math.floor(total/2)):0, stills=[], mix=cvs?new OffscreenCanvas(W,H):null, mx=mix&&mix.getContext('2d');
+      let outN=0; const outTotal=cvs&&cvs.loop==='rebound'?2*total-2:total;
+      const keep=async()=>{ mx.globalAlpha=1; mx.drawImage(cv,0,0,W,H); stills.push(await mix.convertToBlob({type:'image/jpeg',quality:.95})); };
+      const enc=src=>{ const vf=new VideoFrame(src,{timestamp:Math.round(outN*1e6/fps),duration:Math.round(1e6/fps)}); vEnc.encode(vf,Object.assign({keyFrame:outN%(fps*2)===0},vc.q||{})); vf.close(); outN++; };
       const seed=+S.get('rnd.seed')||1;
       // analysis of the whole song up to the end of the range (the edit depends on everything before it)
       const mkAn=()=>{ const an=EM.makeAnalyzer({rnd:seeded(seed*7+1)}); return an; };
@@ -6025,18 +6044,18 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
         say('Setting up the instruments…'); await EM.audio.enterOffline(oc,{synth:live});
         if (!noTrack){ const ts=oc.createBufferSource(); ts.buffer=buf; ts.connect(EM.audio.strip('track',{label:'Track'}).input); ts.start(0); } }
       const vc=await pickVideoCodec(W,H,fps,bitrate,qual==='max'); if (!vc) throw new Error('This browser cannot encode video at '+W+'×'+H+'.');
-      const ac=await pickAudioCodec(ch); if (!ac) throw new Error('This browser cannot encode audio.');
+      const ac=cvs?null:await pickAudioCodec(ch); if (!ac && !cvs) throw new Error('This browser cannot encode audio.');
       const s0=Math.round(t0*sr), s1=Math.round(t1*sr);
       if (!writable) out=await sink('render');
       const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable):out.target;
       const muxer=new Mp4Muxer.Muxer({target, fastStart:false, firstTimestampBehavior:'offset',
-        video:{codec:vc.mux,width:W,height:H,frameRate:fps}, audio:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
+        video:{codec:vc.mux,width:W,height:H,frameRate:fps}, audio:cvs?undefined:{codec:ac.mux,numberOfChannels:ch,sampleRate:sr}});
       let encErr=null, aChunks=0, aPeak=0;
       vEnc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m), error:e=>encErr=e}); vEnc.configure(vc.cfg);
-      const wav=ac.mux==='opus'?new Int16Array((s1-s0)*ch):null; // Opus-in-MP4 is silent in QuickTime/Photos: keep a WAV copy
+      const wav=ac&&ac.mux==='opus'?new Int16Array((s1-s0)*ch):null; // Opus-in-MP4 is silent in QuickTime/Photos: keep a WAV copy
       const aOut0=mkAudioOut(muxer,ac,ch,sr), aOut=(c,m)=>{ aChunks++; aOut0(c,m); };
       let PR=null; const encStart=async()=>{ say('Checking the sound encoder…'); PR=await probeAudio(ac,abuf,s0,s1,ch,sr); aEnc=new AudioEncoder({output:aOut, error:e=>encErr=e}); aEnc.configure(PR.cfg); };
-      if (take) await encStart();
+      if (take && !cvs) await encStart();
       // a reproducible start: same seed = same edit
       const an=mkAn(); EM.rnd=seeded(seed); if (EM.mod) EM.mod.reset(); EM.offline.on=true; EM.offline.an=an; EM.offline.A=an.A; EM.offline.wave=wave; EM.offline.now=0;
       const offBeat=an.on('beat',n=>EM.editor.onBeat(n)), offOn=an.on('onset',()=>EM.editor.onOnset());
@@ -6054,30 +6073,40 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
           analyse(an,t,dt); EM.loop.step(now,dt);   // every per-frame task: synth, sequencers, sampler, granular, voice, mods (the live analysis and render tasks stand aside)
           const rate=EM.output.lastRate||1;
           for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video') m.vt=(m.vt||0)+dt*rate;
-          if (f<f0){ EM.pipeline.compute(an.A,true); return; }   // warm-up: analysis + edit decisions only
+          if (f<f0-cvP){ EM.pipeline.compute(an.A,true); return; }   // warm-up: analysis + edit decisions only
           for (const m of new Set([L.main,L.ovl,L.prev])) if (m && m.type==='video'){ const d=m.el.duration||1; await seekTo(m.el,((m.vt%d)+d)%d); m.upAt=-1; }
           EM.output.render(now, an.A);
-          const ts=Math.round((f-f0)*1e6/fps), vf=new VideoFrame(cv,{timestamp:ts,duration:Math.round(1e6/fps)});
-          vEnc.encode(vf,Object.assign({keyFrame:(f-f0)%(fps*2)===0},vc.q||{})); vf.close();
-          if (take) await encodeAudio(Math.min(s1, s0+Math.round((f-f0+1)*sr/fps)));
+          if (cvs){
+            if (f<f0){ await keep(); return; }   // the second before the start, for the seamless fade
+            const k=f-f0-(total-cvP);
+            // the WebGL picture only lasts until the next await, so it is copied or encoded before anything waits
+            if (k>=0){ mx.globalAlpha=1; mx.drawImage(cv,0,0,W,H); const b=await createImageBitmap(stills[k]), x=(k+1)/cvP, a=x*x*(3-2*x);
+              mx.globalAlpha=a; mx.drawImage(b,0,0,W,H); b.close(); enc(mix); }
+            else { enc(cv); if (cvs.loop==='rebound') await keep(); }
+          } else { const ts=Math.round((f-f0)*1e6/fps), vf=new VideoFrame(cv,{timestamp:ts,duration:Math.round(1e6/fps)});
+            vEnc.encode(vf,Object.assign({keyFrame:(f-f0)%(fps*2)===0},vc.q||{})); vf.close(); }
+          if (take && !cvs) await encodeAudio(Math.min(s1, s0+Math.round((f-f0+1)*sr/fps)));
           while (vEnc.encodeQueueSize>4) await new Promise(r=>setTimeout(r,2));
           const done=f-f0+1;
           if (done%5===0 || done===total){ const el=(performance.now()-started)/1000, eta=el/done*(total-done);
-            say(`Frame ${done}/${total} · ${(done/el).toFixed(1)} fps · ${fmt(eta)} left · ${vc.mux.toUpperCase()}/${ac.mux.toUpperCase()}`, done/total); await new Promise(r=>setTimeout(r,0)); } };
+            say(`Frame ${done}/${total} · ${(done/el).toFixed(1)} fps · ${fmt(eta)} left · ${vc.mux.toUpperCase()}${ac?"/"+ac.mux.toUpperCase():" · Canvas, no sound"}`, done/total); await new Promise(r=>setTimeout(r,0)); } };
       try {
         if (take){ for (let f=0; f<f1; f++) await doFrame(f); }
         else {
           // the audio renders between frames: it stops at each frame's time, the frame runs (and plays its notes), then it goes on
           let fErr=null; await doFrame(0); await EM.audio.flush();
           for (let f=1; f<f1; f++) oc.suspend(f/fps).then(async()=>{ try{ if (!fErr){ await doFrame(f); await EM.audio.flush(); } }catch(e){ fErr=e; } oc.resume(); });
-          abuf=await oc.startRendering(); if (fErr) throw fErr; R_.lastAudio=(o.keep||!EM.track.isPhone)?abuf:null;
-          say('Encoding the sound…'); await encStart(); await encodeAudio(s1);
+          abuf=await oc.startRendering(); if (fErr) throw fErr; R_.lastAudio=cvs?null:(o.keep||!EM.track.isPhone)?abuf:null;
+          if (!cvs){ say('Encoding the sound…'); await encStart(); await encodeAudio(s1); }
         }
+        if (cvs && cvs.loop==='rebound'){ say('Playing it back…'); for (let i=stills.length-2;i>=1;i--){ const b=await createImageBitmap(stills[i]); mx.globalAlpha=1; mx.drawImage(b,0,0,W,H); b.close(); enc(mix); while (vEnc.encodeQueueSize>4) await new Promise(r=>setTimeout(r,2)); } }
+        stills.length=0;
       } finally { offBeat(); offOn(); if (oc) EM.audio.exitOffline(); }
-      say('Finishing file…'); await vEnc.flush(); await aEnc.flush();
-      if (!aChunks) throw new Error('the sound encoder produced nothing, so the file would be silent. Try Record video instead, or another browser.');
+      say('Finishing file…'); await vEnc.flush(); if (aEnc) await aEnc.flush();
+      if (!aChunks && !cvs) throw new Error('the sound encoder produced nothing, so the file would be silent. Try Record video instead, or another browser.');
       muxer.finalize();
-      const note=aPeak<1e-4?' Note: the sound is silent in this range (check the track volume, mute or solo).'
+      const note=cvs?` Spotify Canvas: ${W}×${H}, ${(outTotal/fps).toFixed(1)} s, no sound${noTrack?'':', from '+fmt(t0)+' in the track'}. Upload it in Spotify for Artists › your song › Canvas.`
+        : aPeak<1e-4?' Note: the sound is silent in this range (check the track volume, mute or solo).'
         : PR.ok===false?' Warning: this browser\'s sound encoder wrote silence in every way tried, so the MP4 will be silent. Use the WAV saved next to it (or Record video).'
         : ac.mux==='opus'?' Sound is Opus because this browser cannot make AAC: QuickTime, iPhone Photos and some editors play it silent, so the sound is also saved as a WAV next to it.'
         : ' Sound: AAC.'+(PR.ok?' (sound check passed)':'');
@@ -6085,8 +6114,8 @@ async function probeAudio(ac,src,s0,s1,ch,sr){
         w(0,'RIFF'); hd.setUint32(4,36+wav.byteLength,true); w(8,'WAVEfmt '); hd.setUint32(16,16,true); hd.setUint16(20,1,true); hd.setUint16(22,ch,true);
         hd.setUint32(24,sr,true); hd.setUint32(28,sr*ch*2,true); hd.setUint16(32,ch*2,true); hd.setUint16(34,16,true); w(36,'data'); hd.setUint32(40,wav.byteLength,true);
         EM.save(new Blob([hd,wav],{type:'audio/wav'}), fname.replace(/\.mp4$/i,'')+' - sound.wav'); }
-      if (writable){ await writable.close(); say(`Saved ${fname} (${total} frames, ${W}×${H} @ ${fps} fps).`+note,1); }
-      else { const blob=await out.done(); result=blob; if (!o.keep) EM.save(blob,fname); say(`Rendered ${fname} (${(blob.size/1e6).toFixed(1)} MB, ${total} frames).`+note,1); }
+      if (writable){ await writable.close(); say(`Saved ${fname} (${cvs?outTotal:total} frames, ${W}×${H} @ ${fps} fps).`+note,1); }
+      else { const blob=await out.done(); result=blob; if (!o.keep) EM.save(blob,fname); say(`Rendered ${fname} (${(blob.size/1e6).toFixed(1)} MB, ${cvs?outTotal:total} frames).`+note,1); }
       ok=true;
     } catch(e){ say(e.message==='cancelled'?'Render cancelled.':'Render failed: '+(e.message||e)); if (writable) try{ await writable.abort(); }catch(_){} if (out) await out.abort();
     } finally {
@@ -6110,12 +6139,18 @@ EM.uiRender = function(){
   const bar=h('div',{class:'bar'},h('i'));
   const go=button('Render video',()=>R.run({start:start.value,end:end.value}),{class:'primary'}), stop=button('Cancel',()=>R.cancel(),{disabled:true});
   R.on('info',e=>{ info.textContent=e.detail.t; if (e.detail.p!=null) bar.firstChild.style.width=(e.detail.p*100)+'%'; });
-  R.on('busy',()=>{ go.disabled=R.busy; stop.disabled=!R.busy; });
+  const cgo=button('Render Spotify Canvas',()=>R.run({canvas:true,start:start.value}),{class:'primary',learn:'cnv-go'});
+  R.on('busy',()=>{ go.disabled=cgo.disabled=R.busy; stop.disabled=!R.busy; });
   return h('div',{class:'render'},
     h('p',{class:'sub'},'Renders every frame exactly, not in real time, and writes an MP4. Same settings, pool, mixer and mappings as live, and every instrument plays in it: the synth (if it is running), sequencers, sampler, granular, West coast voice, Space & echoes and console automation, all following their modulation. No track loaded? Pick a length.'),
     grid(select('rnd.size'), select('rnd.fps'), select('rnd.quality'), select('rnd.sound'), select('rnd.len')),
     row(h('span',{class:'lab'},'Range (s)'), start, h('span',{},'to'), end, h('span',{class:'lab'},'Seed'), seed, h('span',{class:'sub'},'same seed = same edit')),
-    row(go, stop), bar, info);
+    row(go, stop),
+    h('h4',{},'Spotify Canvas'),
+    h('p',{class:'sub'},'The short looping video that plays behind your song in Spotify. Makes a file that meets Spotify\'s rules: 9:16, 720 to 1080 px tall, 3 to 8 seconds, MP4, no sound (Spotify plays the song under it). Uses the same looks, pool and seed as Render. Keep words and faces away from the edges, since phones crop them, and leave out your song name, links and fast flashing. Loop: Seamless fades the end into the start, Rebound plays forward then backward, Hard cut plays straight through.'),
+    grid(select('cnv.size'), select('cnv.len'), select('cnv.loop'), select('cnv.from')),
+    row(cgo),
+    bar, info);
 };
 
 /* ---- core/scenes.js ---- */
@@ -11940,7 +11975,8 @@ EM.tour = (function(){
       {el:'#recVid',t:'Record live',b:`<p><em>Record video</em> captures the picture and the whole mix in real time, tweaks included${phone?'':' (V)'}. <em>Record WAV</em> saves the mix as 24-bit audio${phone?'':' (W)'}. Video is saved at a high bitrate so busy visuals stay sharp, at a steady 60 frames a second so it drops straight into Premiere or any editor in sync with the sound; for the cleanest file use Render below.</p>`},
       {el:'#takeBtn',t:'Live take',b:`<p>Records everything you play (synth, sampler, mic) into memory, not a file. Then set Render\'s <em>Sound</em> to <em>Live take</em> and press <em>Render video</em> for a clean, full-quality MP4 of that performance. <em>Save take as WAV</em> keeps the sound as a file too.</p>`},
       {el:'[data-path="rnd.size"]',t:'Render',b:`<p>A clean, full-quality MP4, frame by frame, with every instrument in the sound. Quick sizes are fastest, 4K slowest. <em>Quality</em> sets how much detail the file keeps: High suits most uses, Max keeps the finest grain and moving detail but makes the biggest files. On a phone, very long renders at Full HD or 4K can still be too much for its memory; HD at High is the safe choice.</p>`},
-      {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`}]},
+      {el:'[data-path="rnd.sound"]',t:'Sound for the render',b:`<p><em>The rig</em> plays everything again inside the render, exactly: the track, the synth (if it is running), sequencers, sampler, granular, West coast voice, Space &amp; echoes and console automation, all following their modulation. No track loaded? <em>Length without a track</em> sets how long. <em>Live take</em> uses your recording of what you played instead.</p>`},
+      {el:'[data-learn="cnv-go"]',t:'Spotify Canvas',b:`<p>Makes the short looping video that plays behind your song in Spotify, already inside Spotify's rules: 9:16, 1080×1920 (or 720×1280 for speed), 3 to 8 seconds, MP4 with no sound. <em>Which part</em> picks the liveliest stretch of your track by itself, or starts at Range start. <em>Loop</em>: Seamless fades the last second into the start so it never seems to end, Rebound plays forward then backward, Hard cut plays straight through. Upload it in Spotify for Artists › your song › Canvas. Keep faces and words away from the edges, and skip fast flashing, your song name and links; Spotify removes those.</p>`}]},
   };
   if (EM.VIZ){ // the Visualizer: no synth, so its own quick start and no synth in the words of the other tours
     T.music={name:'Quick start',sub:'Load your track, pick looks, render a video',steps:[
@@ -11952,7 +11988,7 @@ EM.tour = (function(){
       {el:'[data-path="vis.size"]',t:'Picture size',b:`<p>Pick the shape before you record: 16:9 for YouTube, 9:16 for Reels, TikTok and Shorts, 1:1 or 4:5 for the feed.</p>`},
       {el:'.tab[data-tab="sound"]',t:'Sampler',b:`<p>Chop a clip or a song into slices at its hits and let your track play them, picture and sound. Each slot gets its own channel on the console.</p>`},
       {el:'.tabs',t:'The tabs',b:`<p><em>Visuals</em> the looks and effects, <em>Sampler</em> up to six slots, <em>Mod</em> modulators that move anything, <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
-      {el:'#recVid',t:'5 · Make the video',b:`<p><em>Record video</em> captures what you see and hear, live. Further down, <em>Render video</em> makes a clean, full-quality MP4 of your track frame by frame, ready to post.</p>`},
+      {el:'#recVid',t:'5 · Make the video',b:`<p><em>Record video</em> captures what you see and hear, live. Further down, <em>Render video</em> makes a clean, full-quality MP4 of your track frame by frame, ready to post, and <em>Render Spotify Canvas</em> makes the short loop that plays behind your song in Spotify.</p>`},
       {el:'#rescueBtn',t:'If it gets stuck',b:`<p><em>⟳</em> is the way out when the rig gets slow or stuck, handy on a phone where there is no reload button: <em>Start light</em> keeps your settings but turns off the loop, the self-playing devices and all but two looks; <em>Start fresh</em> sets your settings aside (one tap brings them back); <em>Refresh</em> reloads. Scenes, patches and saved media are never touched. If the picture crawls for a while, or the rig froze last time, it offers this by itself.</p>`},
       {el:'#stage',t:'That’s it',b:`<p>Made by Electric Mountain, Reality Engineers. The other tours show each part in detail; the <em>Tour</em> button at the top brings this menu back.</p>`}]};
     const fix=[[/, each synth voice,/g,','],[/the synth's picture, /g,''],[/ \(synth, sampler, mic\)/g,' (track, sampler, mic)'],[/, the synth's notes and drums\)/g,', kick, hats and tone taken from your track)'],
@@ -12115,7 +12151,7 @@ EM.app = (function(){
     const b=(t,fn,cls)=>{ const x=h('button',{class:cls||''},t); x.addEventListener('pointerdown',e=>{ e.stopPropagation(); e.preventDefault(); card.remove(); fn(); }); x.addEventListener('keydown',e=>e.stopPropagation()); return x; };
     const card=h('div',{id:'rescue',role:'alertdialog'}, h('p',{},msg),
       h('div',{class:'rbtns'}, b('Start light',lighten,'primary'), b('Start fresh',startFresh), b('Refresh',()=>location.reload()), ...(extra||[]).map(([t,fn])=>b(t,fn)), b('Close',()=>{})),
-      h('p',{class:'sub'},'Start light keeps your settings but turns off the loop, the self-playing devices and all but two looks, with Phone saver on. Start fresh sets your settings aside (one tap brings them back). Refresh reloads the page. Your scenes, patches and saved media are never touched. Version: 2026-12-30b.'));
+      h('p',{class:'sub'},'Start light keeps your settings but turns off the loop, the self-playing devices and all but two looks, with Phone saver on. Start fresh sets your settings aside (one tap brings them back). Refresh reloads the page. Your scenes, patches and saved media are never touched. Version: 2026-12-30c.'));
     card.addEventListener('pointerdown',e=>e.stopPropagation()); document.body.append(card); return card; }
   EM.rescue={ lighten, startFresh, card:rescueCard };
   let saving=false;
