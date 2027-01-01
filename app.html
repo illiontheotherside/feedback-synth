@@ -6201,11 +6201,11 @@ EM.scenes = (function(){
   S.define('scenes.withMix', false, {label:'Scenes recall the console', scene:false});
   let user=EM.store.get(KEY, []), builtins=[]; let current='';
   const ev=new EventTarget(); const changed=()=>ev.dispatchEvent(new Event('change'));
-  const isMix=p=>p.startsWith('mix.');
+  const isMix=p=>p.startsWith('mix.'), isFe=p=>p.startsWith('fe.');   // Chaos Conductor pieces are saved on their own (💾 Save piece), never in scenes
   const ALWAYS=new Set(['vis.master','vis.size']);   // "Save everything" also keeps these (plain scenes never did)
-  function snapshot(){ return S.snapshot((m,p)=>m.scene!==false && (!isMix(p) || S.get('scenes.withMix'))); }
-  function snapshotAll(){ return S.snapshot((m,p)=>m.scene!==false || ALWAYS.has(p)); }
-  function apply(snap, full){ const withMix=full||S.get('scenes.withMix'); const s={}; for (const p in snap) if (!isMix(p)||withMix) s[p]=snap[p]; S.apply(s);
+  function snapshot(){ return S.snapshot((m,p)=>m.scene!==false && !isFe(p) && (!isMix(p) || S.get('scenes.withMix'))); }
+  function snapshotAll(){ return S.snapshot((m,p)=>(m.scene!==false || ALWAYS.has(p)) && !isFe(p)); }
+  function apply(snap, full){ const withMix=full||S.get('scenes.withMix'); const s={}; for (const p in snap) if ((!isMix(p)||withMix) && !isFe(p)) s[p]=snap[p]; S.apply(s);
     if (!full && Array.isArray(snap['vis.genPool']) && EM.sources) EM.sources.syncGens(snap['vis.genPool']); }   // the looks themselves switch too
   /* same seed = the same random choices (cuts, stutters, mod randoms) from the moment a saved-everything scene is recalled */
   function seeded(s){ let a=s>>>0||1; return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
@@ -6245,6 +6245,12 @@ EM.scenes = (function(){
     if (sc.full){ EM.rnd=seeded(sc.seed||1); if (EM.mod&&EM.mod.reset) EM.mod.reset();
       if (EM.media) try { const notes=await EM.media.loadFor(name); if (my===recallN && notes && notes.length && EM.ui.toast) EM.ui.toast("Some of this scene's media couldn't be found on this device: "+[...new Set(notes)].join(', ')); } catch(e){ console.warn('[scenes] media',e); } }
     else if (EM.pipeline && !(EM.offline&&EM.offline.on)) EM.rnd=Math.random; }
+  /* a copy of a scene that a Chaos Conductor piece carries: {s, full, seed} + its media bundle key */
+  async function recallCopy(name, sc, mk){ if (!sc||!sc.s) return; const my=++recallN; apply(sc.s, !!sc.full); current=name; changed();
+    if (sc.full){ EM.rnd=seeded(sc.seed||1); if (EM.mod&&EM.mod.reset) EM.mod.reset();
+      if (mk && EM.media) try { const notes=await EM.media.loadFor(mk); if (my===recallN && notes && notes.length && EM.ui.toast) EM.ui.toast("Some of this piece's media couldn't be found on this device: "+[...new Set(notes)].join(', ')); } catch(e){ console.warn('[scenes] media',e); } }
+    else if (EM.pipeline && !(EM.offline&&EM.offline.on)) EM.rnd=Math.random; }
+  const mine=()=>user.map(u=>({name:u.name, s:u.s, full:!!u.full, seed:u.seed, media:!!u.media}));
   function save(name){ name=ownName(name); if (!name) return; const s=snapshot(); const i=user.findIndex(u=>u.name===name);
     if (i>=0){ user[i]={name,s}; } else user.push({name,s}); EM.store.set(KEY,user); current=name; changed(); if (EM.media) EM.media.dropFor(name); return name; }
   /* Save everything: every scene setting + the console + Intensity + picture size + the looks and media loaded right now */
@@ -6255,14 +6261,15 @@ EM.scenes = (function(){
     EM.rnd=seeded(seed); current=name; changed(); return {name, media}; }
   function del(name){ user=user.filter(u=>u.name!==name); EM.store.set(KEY,user); if (EM.media) EM.media.dropFor(name); changed(); }
   async function exportJSON(){ const list=[]; for (const u of user){ const o={name:u.name, s:u.s}; if (u.full){ o.full=true; o.seed=u.seed; if (EM.media) try { o.media=await EM.media.exportFor(u.name); } catch(e){} } list.push(o); }
-    const o={app:'electric-mountain',v:2,scenes:list}; if (EM.fe && EM.fe.pieces && EM.fe.pieces.length) o.pieces=EM.fe.pieces;   // saved Chaos Conductor pieces travel in the same file
+    const o={app:'electric-mountain',v:2,scenes:list}; if (EM.fe && EM.fe.exportPieces){ const pc=await EM.fe.exportPieces(); if (pc) Object.assign(o,pc); }   // saved Chaos Conductor pieces (and their media) travel in the same file
     return new Blob([JSON.stringify(o,null,1)],{type:'application/json'}); }
   async function importFile(f){ const d=JSON.parse(await f.text()); const list=d.scenes||d; let n=0;
     for (const s of list){ if (!s||!s.name) continue; const snap = d.v===2 ? s.s : convertOld(s); if (!snap) continue; const name=ownName(s.name);
       const e=s.full?{name,s:snap,full:true,seed:s.seed||1,media:!!s.media}:{name,s:snap};
       const i=user.findIndex(u=>u.name===name); if (i>=0) user[i]=e; else user.push(e);
       if (s.media && EM.media) try { await EM.media.importFor(name, s.media); } catch(err){ console.warn('[scenes] import media',err); } n++; }
-    if (d.pieces && EM.fe && EM.fe.importPieces) try { EM.fe.importPieces(d.pieces); } catch(err){ console.warn('[scenes] import pieces',err); }
+    if (d.pieces && EM.fe && EM.fe.importPieces) try { await EM.fe.importPieces(d.pieces, d.pieceMedia); } catch(err){ console.warn('[scenes] import pieces',err); }
+    if (EM.fe && EM.fe.migrate) try { await EM.fe.migrate(list.filter(x=>x&&x.name&&x.s&&d.v===2).map(x=>({name:x.name, s:x.s, full:!!x.full, seed:x.seed||1, media:false}))); } catch(err){ console.warn('[scenes] import scores',err); }   // a score inside an old scene file becomes a piece
     EM.store.set(KEY,user); changed(); return n; }
   function convertOld(s){ // a scene exported by the live rig: visuals {s}, sound {s:{p,maps}}, or linked {vs,as}
     const C=EM.sceneConverters; if (s.vsS||s.asS||s.vs||s.as) return Object.assign({}, C.fromVisuals(s.vsS), C.fromSound?C.fromSound(s.asS):{}, C.fromLinked?C.fromLinked(s):{});
@@ -6278,7 +6285,7 @@ EM.scenes = (function(){
   function fixClashes(){ let moved=0; for (const u of user){ if (!isBuiltin(u.name)) continue; let n=ownName(u.name); while (user.some(x=>x!==u&&x.name===n)) n+=' 2'; if (u.full&&EM.media) EM.media.rename(u.name,n).catch(()=>{}); u.name=n; moved++; }
     if (moved) EM.store.set(KEY,user); return moved; }
   function restore(){ fixClashes(); const s=EM.store.get(SET); if (s) for (const p in s){ try { S.apply({[p]:s[p]},'restore'); } catch(e){ console.error('[restore] '+p,e); } } S.on('*', (v,p,src)=>{ if (src!=='restore'&&src!=='mod') persist(); }); }
-  return { snapshot, snapshotAll, apply, recall, save, saveAll, del, all, quick, ownName, isFull:n=>!!(user.find(u=>u.name===n)||{}).full, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
+  return { recallCopy, mine, isBuiltin, snapshot, snapshotAll, apply, recall, save, saveAll, del, all, quick, ownName, isFull:n=>!!(user.find(u=>u.name===n)||{}).full, exportJSON, importFile, importOld, restore, applyVisualPreset, randomizeVisuals,
     addBuiltin(name, fn, o={}){ builtins.push({name, builtin:true, fn, group:o.group}); }, refresh:()=>changed(), get current(){ return current; }, on:(t,f)=>ev.addEventListener(t,f) };
 })();
 
@@ -6376,8 +6383,14 @@ EM.media = (function(){
     o.files=files; return pack(o); }
   const importFor=(name, packed)=>queue(async()=>{ const o=unpack(packed); const files=o.files||{}; delete o.files;
     for (const k in files) if (!(await get('files',k))) await put('files',k,files[k]); await put('scenes',name,o); });
+  /* Chaos Conductor pieces keep bundles under their own keys: copy one, store a captured one, drop a piece's keys */
+  const copy=(a,b)=>queue(async()=>{ const x=await get('scenes',a); if (x){ await put('scenes',b,x); return true; } return false; });
+  const putBundle=(k,b)=>queue(()=>put('scenes',k,b));
+  const dropPrefix=(pre,gcAfter=true)=>queue(async()=>{ try { for (const k of await keys('scenes')) if (String(k).startsWith(pre)) await del('scenes',k); if (gcAfter) await gc(); } catch(e){} });
+  const keysWith=pre=>queue(async()=>(await keys('scenes')).filter(k=>String(k).startsWith(pre)));
+  const collect=()=>queue(()=>gc().catch(()=>{}));
   async function has(name){ try { return !!(await get('scenes',name)); } catch(e){ return false; } }
-  return { capture, restore, saveFor, loadFor, dropFor, rename, exportFor, importFor, has, gc };
+  return { copy, putBundle, dropPrefix, keysWith, collect, capture, restore, saveFor, loadFor, dropFor, rename, exportFor, importFor, has, gc };
 })();
 
 /* ---- core/tape-scenes.js ---- */
@@ -6446,6 +6459,7 @@ EM.fe = (function(){
   S.define('fe.improv',.2,{min:0,max:1,step:.01,label:'Improvise'});
   S.define('fe.withLoop',false,{label:'Starts with the loop'});
   S.define('fe.skip',[],{label:'Leave alone'});
+  S.define('fe.piece','',{label:'Loaded piece',scene:false});
   S.define('fe.dur','auto',{label:'Piece length',options:{auto:'Short (about 40 bars)','1':'1 minute','2':'2 minutes','3':'3 minutes','5':'5 minutes','8':'8 minutes','10':'10 minutes','15':'15 minutes','20':'20 minutes','30':'30 minutes'}});
   /* modules the piece can be told to leave alone: every move is sorted into one of these by its target */
   const GROUPS={loop:'The loop',scenes:'Scenes',sampler:'Sampler',gran:'Granular',seq:'Sequencers',clk:'Clocks',players:'Players',phys:'Physical voice',keys:'Keyboard',fx:'Drive & movement',morph:'Scene morph',gen:'Generators',poly:'Shapeshifter voice',pv:'Pitch & voice',bw:'Brainwave synchronizer',kit:'Drum kit',voc:'Vocoder',char:'Character & master',wcv:'West coast voice',spec:'Spectral',space:'Space & echoes',
@@ -6470,7 +6484,7 @@ EM.fe = (function(){
   function buttons(){ const seen=new Set(), L=[]; for (const b of document.querySelectorAll('[data-learn]')){ const k=b.dataset.learn; if (SKIP.has(k)||seen.has(k)||b.closest('[data-sec="fe"]')) continue; seen.add(k); L.push([k,label(b,k)]); } return L; }
   function sliders(){ const seen=new Set(), L=[]; for (const i of document.querySelectorAll('input[type=range][data-path]')){ const p=i.dataset.path; if (seen.has(p)||p.startsWith('fe.')||p.startsWith('mod.links')||i.closest('#modpop')) continue; seen.add(p);
       L.push([p,label(i,p),+i.min,+i.max,+i.step||.01]); } return L; }
-  const scenes=()=>EM.scenes.all().map(s=>[s.name,s.name]);
+  const scenes=()=>{ const L=EM.scenes.all().map(s=>[s.name,s.name]); if (carry) for (const k in carry.scenes) if (!L.some(x=>x[0]===k)) L.push([k,k+' (kept in the piece)']); return L; };
 
   /* reading and writing a path or path#key */
   const read=k=>{ const i=k.indexOf('#'); if (i<0) return S.raw(k); const o=S.raw(k.slice(0,i)); return o&&o[k.slice(i+1)]; };
@@ -6498,7 +6512,7 @@ EM.fe = (function(){
     if (S.get('fe.improv')>0 && rnd()<S.get('fe.improv')) improvise();
     ev.dispatchEvent(new CustomEvent('step',{detail:k})); }
   function run(mv, now, force){ if (!force && skipped(mv)) return; try {
-    if (mv.t==='scene') EM.scenes.recall(mv.k);
+    if (mv.t==='scene'){ const c=carry&&carry.scenes[mv.k]; if (c) EM.scenes.recallCopy(mv.k, c, c.mk); else EM.scenes.recall(mv.k); }
     else if (mv.t==='patch'){ const [sec,nm]=String(mv.k).split('::'); if (EM.patches) EM.patches.load(sec,nm); }
     else if (mv.t==='on') power(mv.k,true); else if (mv.t==='off') power(mv.k,false); else if (mv.t==='tog') power(mv.k,!isOn(mv.k));
     else if (mv.t==='press') press(mv.k);
@@ -6518,9 +6532,10 @@ EM.fe = (function(){
       if ((m==='fwd' && idx>=N-1) || (m==='xy' && xy[0]===3 && xy[1]===3)){ if (e==='stop'){ stop(); return; } if (e==='hold'){ t0=now; glides=[]; return; } idx=-1; xy=[0,0]; enter(0, now); return; }
       enter(next(), now); } }
   EM.loop.add('fe', tick, {phase:13});
-  function play(){ playing=true; idx=-1; dir=1; xy=[0,0]; ev.dispatchEvent(new Event('state')); }
+  function play(){ grabStart(); playing=true; idx=-1; dir=1; xy=[0,0]; ev.dispatchEvent(new Event('state')); }
   function stop(fromLoop){ const was=playing; playing=false; idx=-1; glides=[]; if (was&&!fromLoop&&!(EM.offline&&EM.offline.on)&&EM.hush){ EM.hush.stop(); if (EM.synth&&EM.synth.running) EM.synth.go(); } ev.dispatchEvent(new Event('state')); ev.dispatchEvent(new CustomEvent('step',{detail:-1})); }
-  function init(){ if (EM.synth && EM.synth.onState) EM.synth.onState(()=>{ if (EM.audio.isOffline||(EM.offline&&EM.offline.on)) return; if (S.get('fe.withLoop')){ if (EM.synth.running && !playing) play(); else if (!EM.synth.running && playing) stop(); } }); }
+  function init(){ { const o=pieces.find(x=>x.name===S.get('fe.piece')); if (o) setCarry(o); } setTimeout(migrateOnce,1500);
+    if (EM.synth && EM.synth.onState) EM.synth.onState(()=>{ if (EM.audio.isOffline||(EM.offline&&EM.offline.on)) return; if (S.get('fe.withLoop')){ if (EM.synth.running && !playing) play(); else if (!EM.synth.running && playing) stop(); } }); }
   // offline renders: start from the top with the render's own clock, and put the live playhead back after
   let offSave=null;
   EM.audio.offlineHook({ enter(){ offSave={playing,idx,t0,dur,glides,dir,xy:[...xy],snap:null}; if (playing||S.get('fe.withLoop')||force){ offSave.snap=S.snapshot(m=>m.save!==false); playing=true; idx=-1; dir=1; xy=[0,0]; } },
@@ -6599,30 +6614,75 @@ EM.fe = (function(){
         if (mid.length){ const st=mid.reduce((a,b)=>+b.len<+a.len?b:a); st.len=String(+st.len*2); continue; }
         if (P.length>=MAX) break; const pk={sec:'Peak',len:String(Math.min(16,Math.max(1,2**Math.floor(Math.log2(Math.max(1,T-sum())))))),prob:1,moves:[{t:'press',k:pick(vis)[1]},{t:'press',k:pick(snd)[1]},{t:'press',k:'cut-main'}].filter(m=>!skipped(m))};
         P.splice(2+Math.floor(Math.random()*(P.length-4)),0,pk); } }
+    carry=null; startSnap=null; S.set('fe.piece','');
     S.set('fe.steps',P); S.set('fe.n',P.length); S.set('fe.mode','fwd'); S.set('fe.end','stop');
     return {mood:MD?MD.name:'', n:P.length, sec:Math.round(P.reduce((a,st)=>a+(+st.len),0)*barS)}; }
 
-  /* ---- saved pieces: the score (steps and how it walks), kept under a name in this browser, apart from scenes.
-     Loading one brings back the same composition; dice, step chances and Improvise still make each performance its own. */
-  const PKEY='em2-pieces'; let pieces=EM.store.get(PKEY,[]); if (!Array.isArray(pieces)) pieces=[];
+  /* ---- saved pieces: the score (steps and how it walks) under a name in this browser, plus the rig it starts from
+     (settings and media, as when Play was last pressed) and a copy of each of your own scenes it recalls, so the piece
+     comes back whole even if those scenes change or go. Scenes never hold pieces. Dice, step chances and Improvise
+     still make each performance its own. */
+  const PKEY='em2-pieces', MK='\u0001piece\u0001'; let pieces=EM.store.get(PKEY,[]); if (!Array.isArray(pieces)) pieces=[];
   const PF=['mode','end','improv','skip','dur','mood','illi'];
-  const moodMove=st=>st.some(s=>(s.moves||[]).some(m=>m.t==='mood'&&m.full));
-  function pieceNow(name){ const N=Math.max(1,S.get('fe.n')|0), st=structuredClone((S.get('fe.steps')||[]).slice(0,N)), o={name,v:1,at:Date.now(),n:N,steps:st};
+  const noFe=o=>{ const r={}; for (const k in o||{}) if (!k.startsWith('fe.')) r[k]=o[k]; return r; };
+  const mkey=(piece,part)=>MK+piece+'\u0001'+part;
+  const storeP=()=>EM.store.set(PKEY,pieces);
+  let carry=null;   // the copies of scenes the loaded piece carries {name:{s,full,seed,mk}}
+  const setCarry=o=>{ carry=o&&o.scenes&&Object.keys(o.scenes).length?{piece:o.name,scenes:o.scenes}:null; };
+  /* the rig as it was when Play was last pressed (settings; media too when the piece recalls scenes with media) */
+  let startSnap=null;
+  const userScene=n=>EM.scenes.mine().find(u=>u.name===n);
+  const usedScenes=st=>[...new Set(st.flatMap(x=>(x.moves||[]).filter(m=>m.t==='scene').map(m=>m.k)))];
+  function grabStart(){ if (EM.offline&&EM.offline.on) return; const st=(S.get('fe.steps')||[]).slice(0,n()), withMedia=usedScenes(st).some(k=>{ const u=userScene(k); return u&&u.full&&u.media; });
+    const snap={s:noFe(EM.scenes.snapshotAll()), seed:1+Math.floor(Math.random()*1e6), at:Date.now(), media:null};
+    if (withMedia && EM.media) snap.media=EM.media.capture().catch(()=>null);   // the scenes it recalls will swap media, so catch it now
+    startSnap=snap; }
+  async function savePiece(name){ name=String(name||'').trim(); if (!name) return null;
+    const N=Math.max(1,S.get('fe.n')|0), steps=structuredClone((S.get('fe.steps')||[]).slice(0,N)), o={name,v:2,at:Date.now(),n:N,steps};
     for (const k of PF) o[k]=structuredClone(S.get('fe.'+k));
-    if (!moodMove(st)){ const sp=S.raw('synth.p')||{}; o.tempo={bpm:sp.bpm,key:sp.key,scale:sp.scale}; }   // a hand-written piece keeps the tempo, key and scale it was made at
-    return o; }
-  function savePiece(name){ name=String(name||'').trim(); if (!name) return null; const o=pieceNow(name), i=pieces.findIndex(x=>x.name===name), prev=i>=0?pieces[i]:null;
-    if (i>=0) pieces[i]=o; else pieces.push(o);
-    if (!EM.store.set(PKEY,pieces)){ if (prev) pieces[i]=prev; else pieces.pop(); throw new Error('storage full'); } return name; }
-  function loadPiece(name){ const o=pieces.find(x=>x.name===name); if (!o||!Array.isArray(o.steps)) return false; const was=playing;
+    const M=EM.media, st=startSnap||{s:noFe(EM.scenes.snapshotAll()), seed:1+Math.floor(Math.random()*1e6), media:null};
+    if (M) await M.dropPrefix(MK+name+'\u0001', false);
+    o.start={s:st.s, seed:st.seed, mk:null};
+    if (M) try { const b=st.media?await st.media:null; if (b){ await M.putBundle(mkey(name,'start'),b); o.start.mk=mkey(name,'start'); }
+      else { await M.saveFor(mkey(name,'start')); o.start.mk=mkey(name,'start'); } } catch(e){ console.warn('[fe] piece media',e); }
+    o.scenes={};
+    for (const k of usedScenes(steps)){ const u=userScene(k), c=carry&&carry.scenes[k];
+      if (u){ const e={s:noFe(u.s), full:u.full, seed:u.seed||1, mk:null}; if (u.full&&u.media&&M) try { if (await M.copy(k, mkey(name,'sc\u0001'+k))) e.mk=mkey(name,'sc\u0001'+k); } catch(err){} o.scenes[k]=e; }
+      else if (c){ const e=Object.assign({},c,{mk:null}); if (c.mk&&M) try { if (await M.copy(c.mk, mkey(name,'sc\u0001'+k))) e.mk=mkey(name,'sc\u0001'+k); } catch(err){} o.scenes[k]=e; } }   // a scene the loaded piece carried, gone from your list since
+    const i=pieces.findIndex(x=>x.name===name), prev=i>=0?pieces[i]:null; if (i>=0) pieces[i]=o; else pieces.push(o);
+    if (!storeP()){ if (prev) pieces[i]=prev; else pieces.pop(); throw new Error('storage full'); }
+    setCarry(o); S.set('fe.piece',name); if (M) M.collect(); return name; }
+  async function loadPiece(name){ const o=pieces.find(x=>x.name===name); if (!o||!Array.isArray(o.steps)) return false; const was=playing;
     if (was) stop(true);
+    if (o.start && o.start.s) await EM.scenes.recallCopy(name, {s:o.start.s, full:true, seed:o.start.seed}, o.start.mk);   // the rig it starts from
+    else if (o.tempo){ const sp=Object.assign({},S.raw('synth.p')); for (const k of ['bpm','key','scale']) if (o.tempo[k]!=null) sp[k]=o.tempo[k]; S.set('synth.p',sp); }   // first pieces kept only tempo, key and scale
     for (const k of PF) if (o[k]!==undefined && S.meta('fe.'+k)) S.set('fe.'+k,structuredClone(o[k]));
     S.set('fe.steps',structuredClone(o.steps)); S.set('fe.n',Math.max(1,Math.min(MAX,o.n|0||o.steps.length)));
-    if (o.tempo && !moodMove(o.steps)){ const sp=Object.assign({},S.raw('synth.p')); for (const k of ['bpm','key','scale']) if (o.tempo[k]!=null) sp[k]=o.tempo[k]; S.set('synth.p',sp); }
+    setCarry(o); S.set('fe.piece',name); startSnap=null;
     if (was) play(); return true; }
-  function delPiece(name){ pieces=pieces.filter(x=>x.name!==name); EM.store.set(PKEY,pieces); }
-  function importPieces(list){ let n=0; if (!Array.isArray(list)) return 0; for (const o of list){ if (!o||!o.name||!Array.isArray(o.steps)) continue; const i=pieces.findIndex(x=>x.name===o.name); if (i>=0) pieces[i]=o; else pieces.push(o); n++; }
-    if (n) EM.store.set(PKEY,pieces); return n; }
+  function delPiece(name){ pieces=pieces.filter(x=>x.name!==name); storeP(); if (EM.media) EM.media.dropPrefix(MK+name+'\u0001'); if (carry&&carry.piece===name) carry=null; if (S.get('fe.piece')===name) S.set('fe.piece',''); }
+  async function exportPieces(){ if (!pieces.length) return null; const media={};
+    if (EM.media) for (const o of pieces) for (const k of [o.start&&o.start.mk, ...Object.values(o.scenes||{}).map(e=>e.mk)]) if (k&&!media[k]) try { const x=await EM.media.exportFor(k); if (x) media[k]=x; } catch(e){}
+    return {pieces, pieceMedia:media}; }
+  async function importPieces(list, media){ let n=0; if (!Array.isArray(list)) return 0; media=media||{};
+    if (EM.media) for (const k in media) if (String(k).startsWith(MK)) try { await EM.media.importFor(k, media[k]); } catch(e){}
+    for (const o of list){ if (!o||!o.name||!Array.isArray(o.steps)) continue; const i=pieces.findIndex(x=>x.name===o.name); if (i>=0) pieces[i]=o; else pieces.push(o); n++; }
+    if (n) storeP(); return n; }
+  /* scenes used to hold the score: each one that held a real piece becomes a piece named after it (the scene is its start) */
+  async function migrate(list){ let made=0; const M=EM.media;
+    for (const u of (list||[]).slice().sort((x,y)=>(y.full?1:0)-(x.full?1:0))){ const sc=u.s||{}, st=sc['fe.steps'], N=Math.max(1,Math.min(MAX,sc['fe.n']|0||8)); if (!Array.isArray(st)) continue;
+      const steps=structuredClone(st.slice(0,N)); if (!steps.some(x=>(x.moves||[]).length)) continue;
+      { const j=JSON.stringify(steps); if (pieces.some(p=>JSON.stringify(p.steps)===j)) continue; }   // the same score saved in several scenes becomes one piece
+      let name=u.name; if (pieces.some(x=>x.name===name)){ if (pieces.some(x=>x.name===name&&x.from===u.name)) continue; name=u.name+' (from scene)'; let k=2; while (pieces.some(x=>x.name===name)) name=u.name+' (from scene '+(k++)+')'; }
+      const o={name,v:2,at:Date.now(),n:N,steps,from:u.name}; for (const k of PF) if (sc['fe.'+k]!==undefined) o[k]=structuredClone(sc['fe.'+k]);
+      o.start={s:noFe(sc), seed:u.seed||1, mk:null, full:!!u.full};
+      if (u.full&&u.media&&M) try { if (await M.copy(u.name, mkey(name,'start'))) o.start.mk=mkey(name,'start'); } catch(e){}
+      o.scenes={}; for (const k of usedScenes(steps)){ const v=userScene(k); if (!v) continue; const e={s:noFe(v.s), full:v.full, seed:v.seed||1, mk:null};
+        if (v.full&&v.media&&M) try { if (await M.copy(k, mkey(name,'sc\u0001'+k))) e.mk=mkey(name,'sc\u0001'+k); } catch(err){} o.scenes[k]=e; }
+      pieces.push(o); made++; }
+    if (made) storeP(); return made; }
+  async function migrateOnce(){ if (EM.store.get('em2-pieces-moved')) return 0; let n=0; try { n=await migrate(EM.scenes.mine()); } catch(e){ console.warn('[fe] moving scores',e); return 0; }
+    EM.store.set('em2-pieces-moved',1); if (n) ev.dispatchEvent(new CustomEvent('pieces',{detail:n})); return n; }
 
   const moodList=()=>EM.moods?EM.moods.list():[];
   /* the piece's length in seconds at its own tempo (a mood's opening move carries the tempo) */
@@ -6631,7 +6691,7 @@ EM.fe = (function(){
     for (let i=0;i<N;i++){ const s=st[i]; if (!s) continue; bars+=(+s.len||0); if (!bpm) for (const m of s.moves||[]) if (m.t==='mood'&&m.full&&m.bpm) bpm=+m.bpm; }
     const barS=bpm?240/bpm:beatMs()*4/1000; return Math.max(4,Math.round(bars*barS)); }
   async function render(){ if (!EM.render) return; force=true; try { await EM.render.run({start:0,end:length()+4}); } finally { force=false; } }
-  return { savePiece, loadPiece, delPiece, importPieces, pieceNames:()=>pieces.map(x=>x.name), get pieces(){ return pieces; }, length, render, moodList, init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
+  return { savePiece, loadPiece, delPiece, importPieces, exportPieces, migrate, migrateOnce, forget:()=>{ carry=null; startSnap=null; S.set('fe.piece',''); }, pieceNames:()=>pieces.map(x=>x.name), get pieces(){ return pieces; }, length, render, moodList, init, GROUPS, groupOf, skipped, play, stop, compose, vary, randomStep, randomMove, put, get, run, devices, buttons, sliders, scenes, read, write, TYPES, LENS, MODES, ENDS, MAX, blank, ev,
     get playing(){ return playing; }, get idx(){ return idx; }, get progress(){ return playing&&idx>=0?Math.min(1,(lastNow-t0)/Math.max(1,dur)):0; } };
 })();
 
@@ -11540,13 +11600,14 @@ EM.uiFe = (function(){
     const fill=()=>{ const L=F.pieceNames(); menu.replaceChildren(h('option',{value:''},L.length?'My pieces ('+L.length+')…':'My pieces…'), ...L.map(n=>h('option',{value:'l:'+n},'▸ '+n)), ...(L.length?[h('option',{value:'del'},'Delete a piece…')]:[])); };
     fill(); menu.onfocus=fill;
     menu.onchange=()=>{ const v=menu.value; menu.value='';
-      if (v.startsWith('l:')){ const n=v.slice(2); if (F.loadPiece(n)){ sel=0; renderPads(); renderEd(); toast('Loaded '+n+': the same piece, and each performance still plays it its own way'); } }
+      if (v.startsWith('l:')){ const n=v.slice(2); F.loadPiece(n).then(ok=>{ if (!ok) return; sel=0; renderPads(); renderEd(); toast('Loaded '+n+' with the rig it starts from: the same piece, and each performance still plays it its own way'); }); }
       else if (v==='del'){ const L=F.pieceNames(), n=prompt('Delete which piece?\n'+L.join('\n'), L[L.length-1]||''); if (n && L.includes(n)){ F.delPiece(n); toast('Deleted '+n); fill(); } } };
     const save=button('💾 Save piece',()=>{ if ((S.get('fe.n')|0)<1) return toast('Compose or write a piece first'); const L=F.pieceNames(), moodName=(S.get('fe.mood')&&S.get('fe.mood')!=='none')?S.get('fe.mood'):'Piece';
       let n=prompt('Name this piece', moodName+' '+(L.length+1)); if (n==null) return; n=n.trim(); if (!n) return;
       if (L.includes(n) && !confirm('Replace the saved piece "'+n+'"?')) return;
-      try { F.savePiece(n); toast('Saved piece '+n+'. Pick it from My pieces to play it again'); fill(); } catch(e){ toast("Couldn't save: this browser's storage is full"); } },
-      {learn:'fe-save',title:'Keep this composition (its steps, mood and how it walks) under a name, to play it again later'});
+      save.disabled=true; F.savePiece(n).then(()=>{ toast('Saved piece '+n+' with the rig it starts from and the scenes it recalls. Pick it from My pieces to play it again'); fill(); }).catch(()=>toast("Couldn't save: this browser's storage is full")).finally(()=>{ save.disabled=false; }); },
+      {learn:'fe-save',title:'Keep this composition under a name: its steps, mood and how it walks, the rig it starts from (as when you last pressed Play) and copies of your scenes it recalls'});
+    F.ev.addEventListener('pieces',e=>{ fill(); toast('Your scenes no longer hold Chaos Conductor pieces: '+e.detail+(e.detail===1?' piece':' pieces')+' saved in them '+(e.detail===1?'is':'are')+' now in My pieces'); });
     return h('div',{class:'row fepieces'}, save, menu); }
   function syncPlay(){ if (playB){ playB.textContent=F.playing?'■ Stop':'▶ Play'; playB.classList.toggle('on',F.playing); } }
   function build(pane){
@@ -11558,7 +11619,7 @@ EM.uiFe = (function(){
         button('📜 Score',()=>{ if ((S.get('fe.n')|0)<1) return toast('Compose or write a piece first'); EM.score.open(); },{learn:'fe-score',title:'Graphic score of the piece for musicians who play along: download, print or share'}),
         button('🎲 Variation',()=>{ F.vary(); renderPads(); renderEd(); },{learn:'fe-vary',title:'Change about a quarter of the moves'}),
         button('🎲 Random steps',()=>{ const N=S.get('fe.n')|0; for (let i=0;i<N;i++) F.randomStep(i); renderPads(); renderEd(); },{learn:'fe-step',title:'Random moves on every step'}),
-        button('Clear',()=>{ S.set('fe.steps',Array.from({length:8},F.blank)); S.set('fe.n',8); sel=0; renderPads(); renderEd(); })),
+        button('Clear',()=>{ F.forget(); S.set('fe.steps',Array.from({length:8},F.blank)); S.set('fe.n',8); sel=0; renderPads(); renderEd(); })),
       piecesBar(),
       grid(select('fe.mood'), h('div',{class:'ctl'},toggle('fe.illi')), select('fe.dur'), slider('fe.n'), select('fe.mode'), select('fe.end'), slider('fe.improv'), h('div',{class:'ctl'},toggle('fe.withLoop'))),
       h('div',{class:'feskips','data-unit':'fe-skip'}, h('span',{class:'lab'},'Leave alone'), ...Object.entries(F.GROUPS).map(([g,t])=>{
@@ -12046,7 +12107,7 @@ EM.tour = (function(){
       {el:'#playBtn',t:'2 · Play',b:`<p>Press <em>Play</em>. The picture cuts on the beat and the effects follow the sound. ${phone?'':'Space also starts and stops the loop and the track.'}</p>`},
       {el:'[data-path="listen.beatSrc"]',t:'Where the beats come from',b:`<p><em>Synth clock</em> locks cuts to the synth's tempo while it runs; <em>Detected</em> finds the beat in what is heard; <em>Tap tempo</em> follows your taps.</p>`},
       {el:'[data-sec="perform"] .scenebtns',t:'3 · Scenes',b:`<p>One scene list for everything: a scene recalls the sound, the visuals and the loop together. Your own scenes come first on these buttons and on keys <em>1–9</em>, then the built-in ones.</p>`},
-      {el:'#saveAll',t:'Save everything',b:`<p>Like what's happening? Tap <em>💾 Save everything</em> (or press <em>S</em>). It keeps every setting plus the looks that are showing, the console, Intensity, picture size and your loaded media: track, pictures and videos, sampler clips, the granular reel and frame stills. Recall it and the whole moment comes back, marked <em>●</em>.</p><p>Random moves (cuts, stutters) replay in the same order from the recall, but they still follow the music as it plays, so live they can land differently. For a take that is identical every time, use <em>Record &amp; render</em>. It also keeps the Chaos Conductor piece that is loaded. <em>Export</em> packs your scenes, their media and your saved Chaos Conductor pieces into one file you can take to another computer.</p>`},
+      {el:'#saveAll',t:'Save everything',b:`<p>Like what's happening? Tap <em>💾 Save everything</em> (or press <em>S</em>). It keeps every setting plus the looks that are showing, the console, Intensity, picture size and your loaded media: track, pictures and videos, sampler clips, the granular reel and frame stills. Recall it and the whole moment comes back, marked <em>●</em>.</p><p>Random moves (cuts, stutters) replay in the same order from the recall, but they still follow the music as it plays, so live they can land differently. For a take that is identical every time, use <em>Record &amp; render</em>. Chaos Conductor pieces are saved on their own with <em>💾 Save piece</em>. <em>Export</em> packs your scenes, their media and your saved pieces into one file you can take to another computer.</p>`},
       {el:'[data-unit="midi-clock"]',t:'MIDI clock',b:`<p><em>Follow MIDI clock</em> takes the tempo, Start and Stop from your DAW or drum machine. <em>Send MIDI clock</em> sends the rig's tempo out. With <em>Program Change → scenes</em>, program 1 recalls your first scene (your own come first, then the built-in ones, such as the new <em>Tape and microsound</em> group).</p>`},
       {el:'[data-learn="cut-main"]',t:'Perform',b:`<p>Cut by hand, tap the tempo, hold <em>Flash</em>. <em>MIDI learn</em> maps any slider or these buttons to a knob or pad on your controller; <em>Assign mod</em> lets a sound, picture or modulator move any slider. <em>Panel lettering</em> (with its 🎲) changes the rig's fonts.</p>`},
       {el:'.tabs',t:'The tabs',b:`<p>Everything is one rig. <em>Loop</em> is the synth's sound and picture feeding each other, <em>Sound</em> the voices and sampler, <em>Visuals</em> the looks and effects, <em>Mod</em> the modulators and <em>Mix</em> the console, video mixer and recording. ${phone?'':'<em>R</em> randomizes the tab you are on; <em>Shift+R</em> randomizes everything.'}</p>`},
@@ -12238,7 +12299,7 @@ EM.tour = (function(){
       {el:'[data-sec="fe"]',t:'Chaos Conductor',b:`<p>A song-length sequencer for the whole rig. Each step lasts some bars and fires <em>moves</em>: recall a scene, switch a device on or off, press any 🎲 or performance button, or move any slider. Renders play it exactly, so it is how you make a finished piece.</p>`},
       {el:'[data-learn="fe-compose"]',t:'Compose',b:`<p>Writes a whole piece from what the rig has: an intro with one sound and one picture device, a build that brings devices in, a peak where everything is re-rolled, a break that freezes the sound, a finale and an outro that fades out. <em>Mood</em> picks a style: ambient, meditative, spiritual jazz, IDM, jungle (chopped breaks and rolling sub), club anthem (big four-on-the-floor stabs, sidechain pump), noise, musique concrète, microsound, modern composition, post rock, post punk, krautrock, psychedelic, trance, deep house, techno, avant-garde, hip hop, boom bap, glitch hop, electroclash, prog rock, easy listening, yacht rock, classical, Moog adventures, oceanic bliss, drone, free jazz and more, plus 14 <em>State</em> moods (deep sleep, lucid dreaming, shamanic trance, focused study…) that lead with the Brainwave synchronizer. A mood sets the sound (tempo, scale, drums, and the colour of the loop's own pad and lead and the sequencers' synth, re-asserted after every step) and the picture: it fills the pool with fitting generative sources, picks a visual preset and cutting speed, and keeps warps and colour looks in its family (calm, psychedelic, glitch, club or organic). <em>illi's sound</em> lays your own mix habits over any mood: C as home key, the i–VII–III–VI turn, a dark, warm, bass-heavy master, wide pads but near-mono beats, ringing sub kicks; switch it off for the plain genre. Some moods follow an arc: Oceanic bliss swells in waves to a climax and releases, and ambient, drone, meditative, krautrock and post rock build slowly into a plateau. It sets the tempo, scale, drum kit, the genre's own drum groove and chord progressions, and the character look, leans on the devices that fit and leaves out the rest, and keeps every re-roll in that style. <em>Piece length</em> sets how long: from a short piece up to 30 minutes at the current tempo. Longer pieces get longer steps and more build, peak and break cycles (up to 64 steps). <em>Variation</em> changes about a quarter of the moves; <em>Random steps</em> fills every step with random moves.</p>`},
       {el:'[data-learn="fe-render"]',t:'Render piece',b:`<p>One tap makes an MP4 of the whole piece from step 1, at its own tempo and length (plus a few seconds for the tails), with the size and quality set in <em>Record & render</em>. On a phone it is built in small pieces as it renders instead of one big block in memory, so long pieces no longer vanish at the end; when it's done, tap <em>Save</em>.</p>`},
-      {el:'[data-learn="fe-save"]',t:'Save a piece',b:`<p>Made one you love? <em>💾 Save piece</em> keeps its score under a name: every step and move, the mood and its tempo and key, the piece length and how it walks. <em>My pieces</em> brings it back any time, even after you've composed others. It is the same piece, but dice, step chances and <em>Improvise</em> still play out fresh, so each performance comes out a little different, like a band playing the same song. For a take that is identical every time, render it. Saved pieces stay in this browser and travel with <em>Export</em> in Perform. <em>💾 Save everything</em> also keeps the piece that is loaded, together with the whole rig.</p>`},
+      {el:'[data-learn="fe-save"]',t:'Save a piece',b:`<p>Made one you love? <em>💾 Save piece</em> keeps the whole moment under a name: every step and move, the mood, the piece length and how it walks, the rig it starts from (every setting, the console and your loaded media, as when you last pressed Play) and a copy of each of your own scenes it recalls. <em>My pieces</em> brings it all back in one tap, even if you have changed or deleted those scenes since. It is the same piece, but dice, step chances and <em>Improvise</em> still play out fresh, so each performance comes out a little different, like a band playing the same song. For a take that is identical every time, render it. Scenes don't hold pieces. Saved pieces stay in this browser and travel with <em>Export</em> in Perform.</p>`},
       {el:'[data-learn="fe-score"]',t:'Score',b:`<p>Turns the piece into a graphic score for musicians who play along live: tempo, key and the notes of the scale at the top, then lettered cues, sections, an energy curve and a lane for every device (line = sounding, ◆ = changes, ramp = glides). A cue sheet below says in words what to play at each letter. Download it as SVG or PNG, print it or save a PDF, or share it from your phone.</p>`},
       {el:'[data-path="fe.mode"]',t:'How it walks',b:`<p>Forward, ping-pong, random, drunk (one step either way), or <em>Cartesian</em>: a 4×4 grid where X moves every step and Y when X wraps. <em>At the end</em> loops, stops or holds. <em>Improvise</em> is how often it adds a move of its own, like re-rolling a device that's playing or cutting. <em>Starts with the loop</em> plays it whenever you press Space.</p>`},
       {el:'[data-unit="fe-skip"]',t:'Leave alone',b:`<p>Light a module here and the piece never touches it: its moves are skipped (marked <em>left alone</em>), and Compose, Variation, Random steps and Improvise leave it out. Handy when you want to play the granular yourself while the rest runs.</p>`},
